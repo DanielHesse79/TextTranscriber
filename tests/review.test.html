@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Review behaviour test</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 1.5rem; }
+    pre { font: 14px/1.5 monospace; white-space: pre-wrap; }
+    .fail { color: #a50d26; }
+    iframe { width: 1280px; height: 800px; border: 1px solid #ccc; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Review behaviour test</h1>
+  <p>Serve the repository root with <code>python server.py</code> and open <code>/tests/review.test.html</code>.
+    The app runs in the frame below as <code>index.html?storage=review-test</code>: it reads and writes only
+    keys starting with <code>review-test:</code>, so your own autosave and projects are never touched.
+    The PAGE XML fixture and image under <code>tests/fixtures/</code> are synthetic.</p>
+  <pre id="out">Running…</pre>
+  <iframe id="app" title="App under test"></iframe>
+  <script>
+    const NS = "review-test";
+    const KEYS = {
+      session: `${NS}:newspaperTranscriberSessionV4`,
+      projects: `${NS}:newspaperTranscriberProjectsV1`,
+      activeProject: `${NS}:newspaperTranscriberActiveProjectV1`,
+      uiProfile: `${NS}:newspaperTranscriberUiProfileV1`,
+      componentsOffered: `${NS}:textgranskning.componentsOffered`,
+    };
+    const results = [];
+    let section = "";
+    function check(name, actual, expected) {
+      const ok = JSON.stringify(actual) === JSON.stringify(expected);
+      results.push({ name: `${section}: ${name}`, ok, actual, expected });
+    }
+    // Code points, so a normalised string (e.g. NFC "å" for "a" + U+030A) fails visibly.
+    const cps = (text) => Array.from(String(text)).map((ch) => ch.codePointAt(0).toString(16));
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const frame = document.getElementById("app");
+    let w = null;
+
+    function clearTestStorage() {
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith(`${NS}:`))
+        .forEach((key) => localStorage.removeItem(key));
+    }
+
+    // Load (or reload) the app. With fresh = true the test storage starts empty,
+    // apart from a finished setup; seed puts state into the autosave first.
+    async function loadApp({ fresh = true, seed = null } = {}) {
+      if (fresh) {
+        clearTestStorage();
+        localStorage.setItem(KEYS.uiProfile, JSON.stringify({ configured: true, textSize: "normal", highContrast: false, simpleMode: false, language: "en" }));
+        localStorage.setItem(KEYS.componentsOffered, "1");
+      }
+      if (seed) {
+        localStorage.setItem(KEYS.session, JSON.stringify(seed));
+      }
+      await new Promise((resolve) => {
+        frame.addEventListener("load", resolve, { once: true });
+        frame.src = `../index.html?storage=${NS}&run=${Date.now()}`;
+      });
+      w = frame.contentWindow;
+      w.confirm = () => true;
+      // Typeface detection reads the page with Tesseract.js from the internet: not needed here.
+      w.detectTypeface = async () => {};
+      await sleep(50);
+      return w;
+    }
+
+    const app = (code) => w.eval(code);
+    const lines = () => app("reviewLines");
+    const ids = () => lines().map((line) => line.id);
+    const texts = () => lines().map((line) => line.review.text);
+    const statuses = () => lines().map((line) => line.review.status);
+    const saved = () => JSON.parse(localStorage.getItem(KEYS.session) || "null");
+    const $ = (id) => w.document.getElementById(id);
+
+    function typeInLine(text) {
+      const area = $("lineEditArea");
+      area.value = text;
+      area.dispatchEvent(new w.Event("input", { bubbles: true }));
+    }
+    function editTranscript(text) {
+      const area = $("transcriptArea");
+      area.value = text;
+      area.dispatchEvent(new w.Event("input", { bubbles: true }));
+    }
+    const toggleLineMode = () => $("toggleLineModeBtn").click();
+    const approve = () => $("approveLineBtn").click();
+    // Wait for the 250 ms autosave without doing anything that would save earlier.
+    const waitForAutosave = () => sleep(450);
+
+    async function setImage(url) {
+      const image = $("scanImage");
+      await new Promise((resolve, reject) => {
+        image.addEventListener("load", resolve, { once: true });
+        image.addEventListener("error", () => reject(new Error(`image ${url} did not load`)), { once: true });
+        image.src = url;
+      });
+      image.style.display = "block";
+    }
+
+    async function imageDataUrl(path) {
+      const blob = await (await fetch(path)).blob();
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function importFixturePage() {
+      await setImage(await imageDataUrl("fixtures/synthetic-fraktur-page.png"));
+      const xml = await (await fetch("fixtures/synthetic-transkribus-page.xml")).text();
+      w.applyPageXmlImport(w.PageXml.parse(xml), "synthetic-transkribus-page.xml");
+    }
+
+    const transcriptSeed = (transcript) => ({ transcript, lineModeActive: false, currentImageName: "" });
+
+    (async () => {
+      // ---------------------------------------------------------------
+      section = "edit reaches the saved state";
+      await loadApp({ seed: transcriptSeed("Ett\nTvå\nTre") });
+      check("line mode opened from the transcript", [app("lineModeActive"), texts()], [true, ["Ett", "Två", "Tre"]]);
+      typeInLine("Ettt");
+      await waitForAutosave();
+      check("autosave has the edit while the line is still open", saved().lines[0].review.text, "Ettt");
+      check("autosave transcript has the edit", saved().transcript.split("\n")[0], "Ettt");
+      check("still on the same line", app("currentLineIndex"), 0);
+      check("the reading it started from is kept", saved().lines[0].recognition.transcript.text, "Ett");
+      check("saved in the new form only", [saved().lineStateVersion, "editedLines" in saved(), "sourceLines" in saved(), "lineStatus" in saved()], [2, false, false, false]);
+
+      // ---------------------------------------------------------------
+      section = "approvals survive leaving line mode";
+      const before = ids();
+      approve();
+      approve();
+      check("two lines approved", statuses(), ["ok", "ok", "todo"]);
+      check("approval time recorded", lines().slice(0, 2).every((line) => typeof line.review.reviewedAt === "string"), true);
+      toggleLineMode();
+      check("line mode closed", app("lineModeActive"), false);
+      toggleLineMode();
+      check("approvals kept after re-entry", statuses(), ["ok", "ok", "todo"]);
+      check("ids kept after re-entry", ids(), before);
+      check("text kept after re-entry", texts(), ["Ettt", "Två", "Tre"]);
+
+      // ---------------------------------------------------------------
+      section = "approved line edited in the transcript";
+      toggleLineMode();
+      editTranscript("Ettt\nTvä\nTre");
+      toggleLineMode();
+      check("edited line back to not reviewed, the other approval kept", statuses(), ["ok", "todo", "todo"]);
+      check("edited line keeps its id", ids(), before);
+      check("edited text taken over", texts(), ["Ettt", "Tvä", "Tre"]);
+      check("reading kept", lines()[1].recognition.transcript.text, "Två");
+      check("not-reviewed line has no approval time", lines()[1].review.reviewedAt, null);
+
+      // ---------------------------------------------------------------
+      section = "insert and delete";
+      app("currentLineIndex = 0; renderLineMode();");
+      $("insertLineBtn").click();
+      check("inserted below as an empty line", [texts(), app("currentLineIndex")], [["Ettt", "", "Tvä", "Tre"], 1]);
+      check("old ids unchanged around the new one", [ids()[0], ids()[2], ids()[3]], before);
+      check("new line has its own id, no reading", [before.includes(ids()[1]), lines()[1].origin, lines()[1].recognition], [false, null, {}]);
+      typeInLine("Ny rad");
+      const inserted = ids()[1];
+      $("insertLineAboveBtn").click();
+      check("inserted above", texts(), ["Ettt", "", "Ny rad", "Tvä", "Tre"]);
+      $("deleteLineBtn").click();
+      check("deleted the empty line, ids of the rest unchanged", [texts(), ids()], [["Ettt", "Ny rad", "Tvä", "Tre"], [before[0], inserted, before[1], before[2]]]);
+      check("approval of line 1 kept through insert and delete", statuses(), ["ok", "todo", "todo", "todo"]);
+
+      // ---------------------------------------------------------------
+      section = "spaces and characters kept exactly";
+      await loadApp({ seed: transcriptSeed("x\ny") });
+      typeInLine("A  B   ");
+      check("line text", lines()[0].review.text, "A  B   ");
+      approve();
+      typeInLine("ſtad foꝛt Tuͤſk  ");
+      await waitForAutosave();
+      check("autosave keeps the spaces", saved().lines[0].review.text, "A  B   ");
+      check("autosave transcript keeps the spaces", saved().transcript.split("\n")[0], "A  B   ");
+      check("autosave keeps ſ, ꝛ and combining marks", cps(saved().lines[1].review.text), cps("ſtad foꝛt Tuͤſk  "));
+      toggleLineMode();
+      toggleLineMode();
+      check("exit and re-entry keep the spaces", texts(), ["A  B   ", "ſtad foꝛt Tuͤſk  "]);
+      check("exit and re-entry keep the approval", statuses(), ["ok", "todo"]);
+      await loadApp({ fresh: false });
+      check("reload keeps the spaces", texts(), ["A  B   ", "ſtad foꝛt Tuͤſk  "]);
+      check("reload keeps combining marks unnormalised", cps(texts()[1]), cps("ſtad foꝛt Tuͤſk  "));
+      check("reload keeps the approval", statuses(), ["ok", "todo"]);
+
+      // ---------------------------------------------------------------
+      section = "autosave wins over the named project";
+      await loadApp({ seed: transcriptSeed("Första\nAndra") });
+      $("projectNameInput").value = "Testprojekt";
+      w.saveProjectByName("Testprojekt");
+      const projectIds = ids();
+      typeInLine("Första, rättad efter sparandet");
+      await waitForAutosave();
+      await loadApp({ fresh: false });
+      check("newer autosave text shown", texts(), ["Första, rättad efter sparandet", "Andra"]);
+      check("ids as before", ids(), projectIds);
+      check("project name taken over", $("projectNameInput").value, "Testprojekt");
+      w.loadProjectByName("Testprojekt");
+      check("the named project itself still holds the older text", texts(), ["Första", "Andra"]);
+
+      // ---------------------------------------------------------------
+      section = "PAGE XML import";
+      await loadApp();
+      await importFixturePage();
+      const pageIds = ids();
+      check("PAGE line ids kept", pageIds, ["r1l1", "r2l1", "r2l2", "r2l3", "r2l4", "r3l1", "r3l2"]);
+      check("region ids and blocks", lines().map((line) => [line.regionId, line.block]), [["r1", 0], ["r2", 1], ["r2", 1], ["r2", 1], ["r2", 1], ["r3", 2], ["r3", 2]]);
+      check("reading kept as the file gives it", lines()[1].recognition["page-xml"].text, "Sedan wåra Skepp ifrån Öſterſjön");
+      check("line confidence from the file", lines()[5].recognition["page-xml"].confidence, 0.97);
+      check("polygon and baseline verbatim", [lines()[1].geometry.polygon, lines()[1].geometry.baseline], ["110,160 890,160 890,205 110,205", "110,196 890,196"]);
+      check("bbox in image pixels", lines()[1].geometry.bbox, { x: 110, y: 160, w: 780, h: 45 });
+      // "Tu" + U+0364 and "a" + U+030A as the fixture writes them, not NFC.
+      check("combining marks unnormalised", cps(lines()[3].review.text), cps("ifrån Tuͤſkland, och årets"));
+      app("currentLineIndex = 1; renderLineMode();");
+      typeInLine("Sedan wåra Skepp ifrån Öſterſiön");
+      approve();
+      toggleLineMode();
+      toggleLineMode();
+      check("ids survive leaving line mode", ids(), pageIds);
+      check("approval survives leaving line mode", lines()[1].review.status, "ok");
+      check("correction kept, reading untouched", [lines()[1].review.text, lines()[1].recognition["page-xml"].text], ["Sedan wåra Skepp ifrån Öſterſiön", "Sedan wåra Skepp ifrån Öſterſjön"]);
+      check("geometry still with its line", lines()[1].geometry.polygon, "110,160 890,160 890,205 110,205");
+
+      // ---------------------------------------------------------------
+      section = "a new image clears text, positions and approvals";
+      check("there is work before", [lines().length > 0, app("sequenceRects.length") > 0, app("textSource") !== null], [true, true, true]);
+      $("autoDeskewToggle").checked = false;
+      const canvas = w.document.createElement("canvas");
+      canvas.width = 200;
+      canvas.height = 100;
+      canvas.getContext("2d").fillRect(10, 10, 50, 20);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      const transfer = new w.DataTransfer();
+      transfer.items.add(new w.File([blob], "another-page.png", { type: "image/png" }));
+      $("imageInput").files = transfer.files;
+      $("imageInput").dispatchEvent(new w.Event("change", { bubbles: true }));
+      for (let i = 0; i < 100 && $("docLangModal").classList.contains("hidden"); i += 1) await sleep(50);
+      $("docLangApplyBtn").click();
+      await sleep(100);
+      check("lines gone", lines(), []);
+      check("transcript empty", $("transcriptArea").value, "");
+      check("blocks and text source gone", [app("sequenceRects.length"), app("textSource")], [0, null]);
+      check("line mode closed", app("lineModeActive"), false);
+      await waitForAutosave();
+      check("autosave has no lines", [saved().lines, saved().transcript, saved().currentImageName], [[], "", "another-page.png"]);
+
+      // ---------------------------------------------------------------
+      section = "OCR results kept (Tesseract)";
+      await loadApp({ seed: transcriptSeed("Gammal text") });
+      app(`pendingLineModeInit = linesFromTesseract(["## RUBRIK", "Stockholm den 3 Junii"], {
+        geometryMap: { x: 100, y: 50, sx: 2, sy: 2 },
+        result: { data: { lines: [
+          { text: "RUBRIK", confidence: 91.5, bbox: { x0: 20, y0: 10, x1: 220, y1: 50 } },
+          { text: "Stockholm den 3 Junii", confidence: 77.25, bbox: { x0: 20, y0: 60, x1: 420, y1: 100 } },
+        ] } },
+      }, null)`);
+      const pendingIds = app("pendingLineModeInit.map((line) => line.id)");
+      w.enterLineMode();
+      check("pending OCR lines keep their ids in line mode", ids(), pendingIds);
+      check("old text replaced by the OCR run", texts(), ["RUBRIK", "Stockholm den 3 Junii"]);
+      check("heading mark becomes the line type", lines()[0].type, "heading");
+      check("reading with line confidence", lines()[1].recognition.tesseract, { text: "Stockholm den 3 Junii", confidence: 77.25 });
+      check("line box in image pixels", lines()[1].geometry, { bbox: { x: 110, y: 80, w: 200, h: 20 }, baseline: null, polygon: null, estimated: false });
+      app("currentLineIndex = 1; renderLineMode();");
+      typeInLine("Stockholm den 3 Junii 1765");
+      check("the edit went to that line", texts(), ["RUBRIK", "Stockholm den 3 Junii 1765"]);
+      check("review edit leaves the reading alone", lines()[1].recognition.tesseract.text, "Stockholm den 3 Junii");
+      check("correction measured against the reading", app("getLineCorrection(1)"), { prefix: "Stockholm den 3 ", removed: "Junii", inserted: "Junii 1765", suffix: "" });
+
+      // ---------------------------------------------------------------
+      section = "OCR results kept (GLM-OCR placed by Tesseract)";
+      await setImage(await imageDataUrl("fixtures/synthetic-fraktur-page.png"));
+      app(`sequenceRects = []; ocrRegion = null; localEngines = { tesseract: { available: true, languages: ["swe"] }, glm: { available: true } };`);
+      w.postJson = async (url) =>
+        url === "api/glm"
+          ? { text: "## Tidningar\nSedan wåra Skepp ifrån Öſterſjön\nen rad Tesseract inte såg\nankomne, ſågo wi", seconds: 1 }
+          : {
+              confidence: 80,
+              lines: [
+                { text: "Tidningar", confidence: 90, bbox: { x0: 100, y0: 100, x1: 900, y1: 160 } },
+                { text: "Sedan wara Skepp ifran Osterfjon", confidence: 71.5, bbox: { x0: 100, y0: 200, x1: 1500, y1: 260 } },
+                { text: "ankomne, fago wi", confidence: 64, bbox: { x0: 100, y0: 400, x1: 1500, y1: 460 } },
+              ],
+            };
+      const glm = await w.extractWithGlm("swe");
+      const glmLines = glm.localPending;
+      check("GLM text is the reading the review starts from", glmLines.map((line) => [line.origin, line.review.text]), [
+        ["glm-ocr", "Tidningar"],
+        ["glm-ocr", "Sedan wåra Skepp ifrån Öſterſjön"],
+        ["glm-ocr", "en rad Tesseract inte såg"],
+        ["glm-ocr", "ankomne, ſågo wi"],
+      ]);
+      check("GLM reading kept", glmLines[1].recognition["glm-ocr"].text, "Sedan wåra Skepp ifrån Öſterſjön");
+      check("the Tesseract line that placed it kept", [glmLines[1].recognition.tesseract.text, glmLines[1].recognition.tesseract.confidence], ["Sedan wara Skepp ifran Osterfjon", 71.5]);
+      const score = glmLines[1].recognition.tesseract.matchScore;
+      check("match score from alignLinesToBoxes", typeof score === "number" && score >= 0.25 && score <= 1, true);
+      check("unmatched GLM line: no Tesseract reading, estimated position", ["tesseract" in glmLines[2].recognition, glmLines[2].geometry && glmLines[2].geometry.estimated], [false, true]);
+      check("matched line: measured position", glmLines[3].geometry.estimated, false);
+      w.__glmPending = glmLines;
+      app("pendingLineModeInit = window.__glmPending; enterLineMode();");
+      check("GLM lines keep their ids in line mode", ids(), glmLines.map((line) => line.id));
+      typeInLine("Sedan wåra Skepp ifrån Öſterſiön");
+      approve();
+      await waitForAutosave();
+      check("both readings saved with the line", Object.keys(saved().lines[0].recognition).sort(), ["glm-ocr", "tesseract"]);
+
+      // ---------------------------------------------------------------
+      section = "structure assist and cleanup keep ids";
+      await loadApp({ seed: transcriptSeed("STOCKHOLMS NYHETER\nDen 3 Junii kom Skeppet in.\nAndra  raden.") });
+      const assistIds = ids();
+      approve();
+      $("structureAssistBtn").click();
+      check("same lines after structure assist", ids(), assistIds);
+      check("unchanged lines keep their approval", statuses()[0], "ok");
+      $("runAiCleanupBtn").click();
+      await sleep(100);
+      check("same ids after cleanup", ids(), assistIds);
+      check("cleanup change is to be reviewed again", [texts()[2], statuses()[2]], ["Andra raden.", "todo"]);
+
+      // ---------------------------------------------------------------
+      section = "older saves (parallel arrays)";
+      const legacyPage = {
+        transcript: "## Rubrik\nSedan wåra Skepp\nNy rad",
+        lineModeActive: true,
+        sourceLines: ["Rubrik", "Sedan wara Skepp", ""],
+        editedLines: ["Rubrik", "Sedan wåra Skepp", "Ny rad"],
+        lineKinds: ["heading", "normal", "normal"],
+        lineBlockRefs: [0, 1, 1],
+        lineStatus: ["ok", "rejected", "todo"],
+        lineGeometry: [
+          { id: "r1l1", regionId: "r1", coords: "1,2 3,4", baseline: "1,4 3,4", bbox: { x: 1, y: 2, w: 2, h: 2 } },
+          { id: "r2l1", regionId: "r2", coords: "5,6 7,8", baseline: null, bbox: { x: 5, y: 6, w: 2, h: 2 } },
+          null,
+        ],
+        textSource: { kind: "page-xml", engine: "Transkribus" },
+        sequenceRects: [{ x: 0, y: 0, w: 10, h: 10 }, { x: 0, y: 10, w: 10, h: 10 }],
+        currentLineIndex: 1,
+      };
+      await loadApp({ seed: legacyPage });
+      check("lines converted", [texts(), statuses(), lines().map((line) => line.type), lines().map((line) => line.block)], [
+        ["Rubrik", "Sedan wåra Skepp", "Ny rad"],
+        ["ok", "rejected", "todo"],
+        ["heading", "normal", "normal"],
+        [0, 1, 1],
+      ]);
+      check("PAGE ids and regions kept", [ids().slice(0, 2), lines()[0].regionId], [["r1l1", "r2l1"], "r1"]);
+      check("third line gets a new id", [typeof ids()[2], ids()[2].length > 0, ["r1l1", "r2l1"].includes(ids()[2])], ["string", true, false]);
+      check("geometry converted", lines()[0].geometry, { bbox: { x: 1, y: 2, w: 2, h: 2 }, baseline: "1,4 3,4", polygon: "1,2 3,4", estimated: false });
+      check("source line becomes the reading", [lines()[1].origin, lines()[1].recognition["page-xml"].text], ["page-xml", "Sedan wara Skepp"]);
+      check("a line added by hand has no reading", [lines()[2].origin, lines()[2].recognition], [null, {}]);
+      check("current line kept", app("currentLineIndex"), 1);
+      w.saveSession();
+      check("written back in the new form", ["lines" in saved(), "editedLines" in saved(), saved().lines.map((line) => line.id).slice(0, 2)], [true, false, ["r1l1", "r2l1"]]);
+
+      const legacyOcrProject = {
+        transcript: "## Rubrik\nförsta raden\nandra raden",
+        lineModeActive: false,
+        sourceLines: ["## Rubrik", "forsta raden", "andra raden"],
+        editedLines: ["Rubrik", "första raden", "andra raden"],
+        lineKinds: ["heading", "normal", "normal"],
+        lineStatus: ["ok", "ok"],
+        textSource: { kind: "ocr", engine: "Tesseract.js · swe" },
+      };
+      await loadApp();
+      localStorage.setItem(KEYS.projects, JSON.stringify({ Gammalt: { name: "Gammalt", state: legacyOcrProject } }));
+      w.loadProjectByName("Gammalt");
+      toggleLineMode();
+      check("older project: approvals kept when line mode opens", statuses(), ["ok", "ok", "todo"]);
+      check("older project: heading mark stripped from the reading", lines()[0].recognition.tesseract.text, "Rubrik");
+      check("older project: OCR line is the reading", lines()[1].recognition.tesseract.text, "forsta raden");
+
+      // ---------------------------------------------------------------
+      const failed = results.filter((r) => !r.ok);
+      document.getElementById("out").innerHTML =
+        results
+          .map((r) => {
+            const line = `${r.ok ? "PASS" : "FAIL"}  ${r.name}` + (r.ok ? "" : `\n      expected ${JSON.stringify(r.expected)}\n      actual   ${JSON.stringify(r.actual)}`);
+            return r.ok ? line.replace(/</g, "&lt;") : `<span class="fail">${line.replace(/</g, "&lt;")}</span>`;
+          })
+          .join("\n") + `\n\n${results.length - failed.length} / ${results.length} passed`;
+      document.title = failed.length ? `FAIL (${failed.length})` : `PASS (${results.length})`;
+    })()
+      .catch((error) => {
+        document.getElementById("out").textContent = `ERROR in "${section}": ${error.stack || error}\n\n` +
+          results.map((r) => `${r.ok ? "PASS" : "FAIL"}  ${r.name}`).join("\n");
+        document.title = "ERROR";
+      })
+      .finally(async () => {
+        // Unload the app first, so a pending autosave cannot write after the clean-up.
+        await new Promise((resolve) => {
+          frame.addEventListener("load", resolve, { once: true });
+          frame.src = "about:blank";
+        });
+        clearTestStorage();
+      });
+  </script>
+</body>
+</html>

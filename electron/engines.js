@@ -77,9 +77,10 @@ function parseTsv(tsv, seconds) {
     const id = key.join(":");
     const line = lines.get(id);
     if (!line) {
-      lines.set(id, { key, words: [text], bbox: { ...bbox } });
+      lines.set(id, { key, words: [text], confs: [conf], bbox: { ...bbox } });
     } else {
       line.words.push(text);
+      line.confs.push(conf);
       line.bbox = {
         x0: Math.min(line.bbox.x0, bbox.x0),
         y0: Math.min(line.bbox.y0, bbox.y0),
@@ -91,7 +92,12 @@ function parseTsv(tsv, seconds) {
   const ordered = Array.from(lines.values()).sort(
     (a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]
   );
-  const outLines = ordered.map((line) => ({ text: line.words.join(" "), bbox: line.bbox }));
+  // Line confidence: the mean of its words, as server.py gives it.
+  const outLines = ordered.map((line) => ({
+    text: line.words.join(" "),
+    bbox: line.bbox,
+    confidence: Math.round((line.confs.reduce((sum, c) => sum + c, 0) / line.confs.length) * 100) / 100,
+  }));
   const confidence = words.length ? words.reduce((sum, w) => sum + w.confidence, 0) / words.length : 0;
   return {
     text: outLines.map((line) => line.text).join("\n"),
