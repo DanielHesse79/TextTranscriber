@@ -1,0 +1,70 @@
+name: Windows installer
+
+# A tag such as v0.2.0 builds the installer and publishes it as a GitHub
+# release (the desktop app's auto-update reads from there). Run by hand, it
+# only builds and keeps the installer as a workflow artifact.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The same Tesseract build the bundle was measured and tested with.
+      - name: Install Tesseract
+        run: choco install tesseract --version 5.4.0.20240606 --no-progress -y
+
+      - name: Prepare the Tesseract bundle
+        run: node scripts/prepare-tesseract.js
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Version must match the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
+            echo "package.json has $version but the tag is ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Build installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Smoke test the built app
+        shell: bash
+        env:
+          TEXTGRANSKNING_SMOKE: "1"
+        run: |
+          out=$(./dist/win-unpacked/Textgranskning.exe 2>&1 | grep '^{' || true)
+          echo "$out"
+          echo "$out" | grep -q '"ok":true'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Textgranskning-installer
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win nsis --publish always

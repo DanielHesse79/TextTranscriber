@@ -12,6 +12,15 @@ A text review tool for scanned printed material, including Fraktur. Put the sour
 
 The principle: machines propose, people decide. OCR output is a suggestion until a person has approved each line.
 
+## Install (Windows)
+
+Download `Textgranskning-Setup-<version>.exe` from [Releases](https://github.com/DanielHesse79/TextTranscriber/releases) and run it. The installer needs no administrator rights and sets up everything for OCR:
+
+- **Tesseract** with Swedish, English and Fraktur models is included, so OCR works right away and offline.
+- **GLM-OCR** is optional. Open *Inställningar → OCR-motorer* (or *Hantera motorer* in step 3) and the app installs [Ollama](https://ollama.com) and downloads the GLM-OCR model (about 2.7 GB). The Ollama installer is checked for a valid signature from Ollama Inc. before it runs.
+
+The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Choose *More info → Run anyway*. The app updates itself from new releases.
+
 ## How it works
 
 The app follows five steps, shown as tabs in the top bar:
@@ -24,11 +33,11 @@ The app follows five steps, shown as tabs in the top bar:
 
 ### OCR engines
 
-Run the app with `server.py` (see below) and it uses the engines installed on your computer, fully offline:
+The desktop app and `server.py` (see below) use the engines on your computer, fully offline:
 
 - **GLM-OCR** through Ollama (`glm-ocr:latest`) reads the text. **Tesseract** then places each line on the scan: GLM-OCR's lines are matched to Tesseract's line boxes in reading order (the approach of `wpu-merge` in the sibling project Palmemordet), so the reading band sits on the printed line.
-- **Tesseract (installed)** with Swedish, English and Fraktur models (`swe`, `eng`, `frk`).
-- **Tesseract in the browser** (`tesseract.js`) is a fallback when the app is not served by `server.py`. It needs an internet connection.
+- **Tesseract** with Swedish, English and Fraktur models (`swe`, `eng`, `frk`). The desktop app brings its own copy.
+- **Tesseract in the browser** (`tesseract.js`) is a fallback when the page is opened any other way. It needs an internet connection.
 
 Pick the engine in step 3. Also in step 3:
 
@@ -56,9 +65,9 @@ The text is shown as a numbered galley with a proofreader's margin:
 - **Export:** `.txt`, `.md`, `.doc`, `.pdf`, and `.json` projects.
 - **Planned:** ground truth export (PAGE XML and Tesseract tesstrain line images with `.gt.txt`), and measuring engines such as GLM-OCR against verified text.
 
-## Run locally
+## Run in the browser
 
-The app is plain HTML, CSS and JavaScript with no build step. Start it with the local server (Python 3, standard library only):
+The page is plain HTML, CSS and JavaScript with no build step. Start it with the local server (Python 3, standard library only):
 
 ```
 python server.py
@@ -66,7 +75,7 @@ python server.py
 
 Then open `http://127.0.0.1:8791`. The server listens only on this computer and finds:
 
-- **Tesseract** at `C:\Program Files\Tesseract-OCR	esseract.exe` (or on `PATH`, or `--tesseract`). Language data is read from `./tessdata` first, then from Tesseract's own folder (`--tessdata` overrides). Put `swe.traineddata`, `eng.traineddata` and `frk.traineddata` in `./tessdata`; the files are not committed.
+- **Tesseract** at `C:\Program Files\Tesseract-OCR\tesseract.exe` (or on `PATH`, or `--tesseract`). Language data is read from `./tessdata` first, then from Tesseract's own folder (`--tessdata` overrides). Put `swe.traineddata`, `eng.traineddata` and `frk.traineddata` in `./tessdata`; the files are not committed.
 - **GLM-OCR** in Ollama at `http://127.0.0.1:11434` (`--ollama`, `--glm-model`). Install it with `ollama pull glm-ocr`.
 
 The console shows which engines were found. Projects are saved in the browser (`localStorage`).
@@ -77,16 +86,22 @@ Parser test: with the server running, open `http://127.0.0.1:8791/tests/page-xml
 
 ## Desktop app (Windows)
 
-An Electron wrapper is in `electron/`:
+The Electron app lives in `electron/` and is built from the repository root. It serves the page as `app://textgranskning/` and answers the same `/api/*` calls as `server.py` in Node (`electron/engines.js`), so no Python is needed. `electron/components.js` installs Ollama and pulls GLM-OCR on request.
 
 ```
-cd electron
+node scripts/prepare-tesseract.js   # build/tesseract: tesseract.exe, its DLLs and swe/eng/frk/osd
 npm install
-npm run start
-npm run build:win
+npm start                           # run from source
+npm run build:win                   # dist/Textgranskning-Setup-<version>.exe
 ```
 
-The interface fonts (Public Sans and Noto Sans Mono, SIL Open Font License) are bundled in `fonts/`, and pdf.js and jsPDF in `vendor/`. The desktop wrapper still opens the page directly from disk, so it does not yet reach the local engines in `server.py`; use the browser with `server.py` for OCR for now.
+`prepare-tesseract.js` copies only what `tesseract.exe` loads from an installed Tesseract 5.4 (UB Mannheim build, `C:\Program Files\Tesseract-OCR` or `TESSERACT_DIR`) and checks that it runs with a bare `PATH`. Language files come from `./tessdata` or their upstream source and must match the SHA-256 of the tested files. Tesseract's licence (Apache 2.0) is installed with it under `resources/tesseract/doc`.
+
+Smoke test without a window: `TEXTGRANSKNING_SMOKE=1` makes the app load hidden, read a rendered test line with Tesseract, print the result as JSON and quit.
+
+**Releases:** push a tag that matches `package.json`'s version (for example `v0.2.0`). The workflow in `.github/workflows/release.yml` installs the same Tesseract build, prepares the bundle, builds the installer, smoke-tests it and publishes it as a GitHub release, which the installed apps update from.
+
+The interface fonts (Public Sans and Noto Sans Mono, SIL Open Font License) are bundled in `fonts/`, and pdf.js and jsPDF in `vendor/`.
 
 ## Project documents
 

@@ -12,3 +12,7 @@ Thumbs.db
 # Local Tesseract language data (see README: Local OCR engines)
 tessdata/*.traineddata
 __pycache__/
+
+# Desktop build output and the prepared Tesseract bundle
+dist/
+build/

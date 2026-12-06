@@ -1,0 +1,76 @@
+{
+  "name": "textgranskning",
+  "productName": "Textgranskning",
+  "version": "0.2.0",
+  "description": "Review scanned print line by line and build OCR ground truth",
+  "author": "Daniel Hesse",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "electron/main.js",
+  "homepage": "https://github.com/DanielHesse79/TextTranscriber",
+  "scripts": {
+    "start": "electron .",
+    "prepare:tesseract": "node scripts/prepare-tesseract.js",
+    "smoke": "node scripts/smoke.js",
+    "build:dir": "electron-builder --win dir",
+    "build:win": "electron-builder --win nsis",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "se.danielhesse.textgranskning",
+    "productName": "Textgranskning",
+    "copyright": "Daniel Hesse",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build-resources"
+    },
+    "files": [
+      "package.json",
+      "index.html",
+      "styles.css",
+      "app.js",
+      "page-xml.js",
+      "fonts/**/*",
+      "vendor/**/*",
+      "electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/tesseract",
+        "to": "tesseract"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Textgranskning",
+      "artifactName": "Textgranskning-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "DanielHesse79",
+        "repo": "TextTranscriber",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

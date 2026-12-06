@@ -66,6 +66,7 @@
         <div class="menu-panel">
           <button id="openSetupBtn" type="button">Setup</button>
           <button id="openEditorSettingsBtn" type="button">Settings</button>
+          <button id="openComponentsBtn" type="button" data-i18n="btn.components">OCR-motorer</button>
           <button id="simpleModeToggleBtn" type="button">Simple Mode: ON</button>
         </div>
       </details>
@@ -144,6 +145,7 @@
             <option value="tesseract-browser" data-i18n="engine.tesseractBrowser">Tesseract i webbläsaren</option>
           </select>
         </label>
+        <button id="manageEnginesBtn" type="button" class="quiet" data-i18n="btn.manageEngines">Hantera motorer</button>
         <label class="field"><span data-i18n="tool.ocrLanguage">OCR-språk</span>
           <select id="ocrLangSelect">
             <option value="eng+swe" data-i18n="docLang.mixed">Engelska + svenska</option>
@@ -357,6 +359,47 @@
       <label class="check"><input id="autoFollowToggle" type="checkbox" checked /> <span data-i18n="settings.autoFollow">Följ med i källbilden medan jag skriver</span></label>
       <div class="modal-actions">
         <button id="closeEditorSettingsBtn" type="button" class="primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="componentsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="componentsTitle">
+    <div class="modal-card components-card">
+      <h3 id="componentsTitle" data-i18n="comp.title">OCR-motorer</h3>
+      <p class="modal-help" data-i18n="comp.help">Motorerna läser texten i bilden. Allt körs på den här datorn.</p>
+      <ul class="component-list">
+        <li class="component" id="compTesseract">
+          <span class="component-mark" aria-hidden="true"></span>
+          <div class="component-body">
+            <strong>Tesseract</strong>
+            <span class="component-state"></span>
+          </div>
+        </li>
+        <li class="component" id="compOllama">
+          <span class="component-mark" aria-hidden="true"></span>
+          <div class="component-body">
+            <strong>Ollama</strong>
+            <span class="component-state"></span>
+          </div>
+          <button type="button" class="component-action hidden"></button>
+        </li>
+        <li class="component" id="compGlm">
+          <span class="component-mark" aria-hidden="true"></span>
+          <div class="component-body">
+            <strong>GLM-OCR</strong>
+            <span class="component-state"></span>
+          </div>
+          <button type="button" class="component-action hidden"></button>
+        </li>
+      </ul>
+      <div id="componentsProgress" class="components-progress hidden">
+        <span id="componentsProgressText" role="status"></span>
+        <progress id="componentsProgressBar" max="1"></progress>
+      </div>
+      <p id="componentsNote" class="components-note"></p>
+      <div class="modal-actions">
+        <button id="componentsCancelBtn" type="button" class="hidden" data-i18n="btn.cancel">Avbryt</button>
+        <button id="componentsCloseBtn" type="button" class="primary" data-i18n="btn.done">Klar</button>
       </div>
     </div>
   </div>
