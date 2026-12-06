@@ -1736,3 +1736,63 @@ body:not(.is-simple) .guide {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- OCR engines panel ---------- */
+
+.components-card {
+  width: min(36rem, 92vw);
+}
+
+.component-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.component {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.component-mark {
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.component.is-ready .component-mark {
+  color: var(--blue);
+}
+
+.component-body {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.component-state {
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+}
+
+.components-progress {
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.9375rem;
+}
+
+.components-progress progress {
+  width: 100%;
+}
+
+.components-note {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  max-width: 60ch;
+}

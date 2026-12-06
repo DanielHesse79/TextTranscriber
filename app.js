@@ -333,6 +333,41 @@ const translations = {
     "engine.tesseractBrowser": "Tesseract in the browser",
     "engine.missing": "not found",
     "engine.needServer": "start server.py",
+    "btn.components": "OCR engines",
+    "btn.manageEngines": "Manage engines",
+    "btn.cancel": "Cancel",
+    "comp.title": "OCR engines",
+    "comp.help": "The engines read the text in the image. Everything runs on this computer.",
+    "comp.lang.swe": "Swedish",
+    "comp.lang.eng": "English",
+    "comp.lang.frk": "Fraktur",
+    "comp.tessReady": "Ready · {langs}",
+    "comp.tessBundled": "included with the app",
+    "comp.tessMissing": "Not found",
+    "comp.ollamaRunning": "Installed and running",
+    "comp.ollamaStopped": "Installed, not running",
+    "comp.ollamaMissing": "Not installed. Runs GLM-OCR on this computer.",
+    "comp.ollamaUnknown": "Not reached",
+    "comp.ollamaInstall": "Install Ollama",
+    "comp.ollamaStart": "Start Ollama",
+    "comp.glmReady": "Ready · reads the text, Tesseract places the lines",
+    "comp.glmMissing": "Not downloaded (about 2.7 GB)",
+    "comp.glmNeedsOllama": "Needs Ollama",
+    "comp.glmPull": "Download GLM-OCR",
+    "comp.phase.download": "Downloading Ollama: {done} of {total}",
+    "comp.phase.downloadUnknown": "Downloading Ollama: {done}",
+    "comp.phase.verify": "Checking that the installer is signed by Ollama...",
+    "comp.phase.install": "Follow the Ollama installer in its own window.",
+    "comp.phase.start": "Starting Ollama...",
+    "comp.phase.pull": "Downloading GLM-OCR: {done} of {total}",
+    "comp.phase.pullStatus": "GLM-OCR: {status}",
+    "comp.done": "Done. GLM-OCR is ready.",
+    "comp.ollamaReady": "Ollama is running. Download GLM-OCR next.",
+    "comp.failed": "Did not work: {error}",
+    "comp.cancelled": "Cancelled.",
+    "comp.desktopNote": "Tesseract is always there. GLM-OCR is optional and reads difficult pages better; it needs about 3 GB of disk space.",
+    "comp.serverNote": "The engines are reached through server.py. GLM-OCR is installed with Ollama: ollama pull glm-ocr.",
+    "comp.browserNote": "In the browser, start the app with server.py to use the engines on this computer. GLM-OCR is installed with Ollama: ollama pull glm-ocr.",
     "galley.colLine": "Line",
     "galley.colText": "Text",
     "galley.colMargin": "Margin",
@@ -560,6 +595,41 @@ const translations = {
     "engine.tesseractBrowser": "Tesseract i webbläsaren",
     "engine.missing": "hittades inte",
     "engine.needServer": "starta server.py",
+    "btn.components": "OCR-motorer",
+    "btn.manageEngines": "Hantera motorer",
+    "btn.cancel": "Avbryt",
+    "comp.title": "OCR-motorer",
+    "comp.help": "Motorerna läser texten i bilden. Allt körs på den här datorn.",
+    "comp.lang.swe": "svenska",
+    "comp.lang.eng": "engelska",
+    "comp.lang.frk": "fraktur",
+    "comp.tessReady": "Klar · {langs}",
+    "comp.tessBundled": "ingår i appen",
+    "comp.tessMissing": "Hittades inte",
+    "comp.ollamaRunning": "Installerat och igång",
+    "comp.ollamaStopped": "Installerat, inte igång",
+    "comp.ollamaMissing": "Inte installerat. Kör GLM-OCR på den här datorn.",
+    "comp.ollamaUnknown": "Nås inte",
+    "comp.ollamaInstall": "Installera Ollama",
+    "comp.ollamaStart": "Starta Ollama",
+    "comp.glmReady": "Klar · läser texten, Tesseract placerar raderna",
+    "comp.glmMissing": "Inte hämtad (ca 2,7 GB)",
+    "comp.glmNeedsOllama": "Kräver Ollama",
+    "comp.glmPull": "Hämta GLM-OCR",
+    "comp.phase.download": "Laddar ner Ollama: {done} av {total}",
+    "comp.phase.downloadUnknown": "Laddar ner Ollama: {done}",
+    "comp.phase.verify": "Kontrollerar att installationsfilen är signerad av Ollama...",
+    "comp.phase.install": "Följ Ollamas installation i dess eget fönster.",
+    "comp.phase.start": "Startar Ollama...",
+    "comp.phase.pull": "Hämtar GLM-OCR: {done} av {total}",
+    "comp.phase.pullStatus": "GLM-OCR: {status}",
+    "comp.done": "Klart. GLM-OCR är redo.",
+    "comp.ollamaReady": "Ollama är igång. Hämta GLM-OCR härnäst.",
+    "comp.failed": "Det gick inte: {error}",
+    "comp.cancelled": "Avbrutet.",
+    "comp.desktopNote": "Tesseract finns alltid. GLM-OCR är valfri och läser svåra sidor bättre; den behöver ungefär 3 GB diskutrymme.",
+    "comp.serverNote": "Motorerna nås genom server.py. GLM-OCR installeras med Ollama: ollama pull glm-ocr.",
+    "comp.browserNote": "I webbläsaren startar du appen med server.py för att använda motorerna på den här datorn. GLM-OCR installeras med Ollama: ollama pull glm-ocr.",
     "galley.colLine": "Rad",
     "galley.colText": "Text",
     "galley.colMargin": "Marginal",
@@ -3757,6 +3827,179 @@ function getSelectedEngine() {
   return isEngineAvailable(engine) ? engine : "tesseract-browser";
 }
 
+// ---------- OCR engines panel ----------
+// Shows what is installed. In the desktop app it can also install Ollama and
+// download GLM-OCR (window.desktop, from electron/preload.js).
+
+const componentsModal = document.getElementById("componentsModal");
+const componentsProgress = document.getElementById("componentsProgress");
+const componentsProgressText = document.getElementById("componentsProgressText");
+const componentsProgressBar = document.getElementById("componentsProgressBar");
+const componentsNote = document.getElementById("componentsNote");
+const componentsCancelBtn = document.getElementById("componentsCancelBtn");
+const componentsCloseBtn = document.getElementById("componentsCloseBtn");
+const COMPONENTS_OFFERED_KEY = "textgranskning.componentsOffered";
+let componentsState = null;
+let componentsBusy = false;
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  const locale = currentUiLanguage === "sv" ? "sv-SE" : "en-GB";
+  if (n >= 1e9) return `${(n / 1e9).toLocaleString(locale, { maximumFractionDigits: 1 })} GB`;
+  return `${Math.round(n / 1e6).toLocaleString(locale)} MB`;
+}
+
+function setComponentRow(id, { ready, text, action, onAction }) {
+  const row = document.getElementById(id);
+  if (!row) return;
+  row.classList.toggle("is-ready", Boolean(ready));
+  row.querySelector(".component-mark").innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${ready ? "i-check" : "i-ring"}" /></svg>`;
+  row.querySelector(".component-state").textContent = text;
+  const button = row.querySelector(".component-action");
+  if (!button) return;
+  button.classList.toggle("hidden", !action);
+  button.textContent = action || "";
+  button.disabled = componentsBusy;
+  button.onclick = action ? onAction : null;
+}
+
+function renderComponents() {
+  const desktop = Boolean(window.desktop);
+  const state = componentsState || localEngines || {};
+  const tess = state.tesseract || {};
+  const glm = state.glm || {};
+  const ollama = state.ollama || { installed: Boolean(glm.ollamaRunning), running: Boolean(glm.ollamaRunning) };
+
+  const langs = (tess.languages || []).map((code) => t(`comp.lang.${code}`) === `comp.lang.${code}` ? code : t(`comp.lang.${code}`));
+  setComponentRow("compTesseract", {
+    ready: tess.available,
+    text: tess.available ? `${t("comp.tessReady", { langs: langs.join(", ") })}${tess.bundled ? ` · ${t("comp.tessBundled")}` : ""}` : t("comp.tessMissing"),
+  });
+
+  if (ollama.running) {
+    setComponentRow("compOllama", { ready: true, text: t("comp.ollamaRunning") });
+  } else if (!desktop) {
+    setComponentRow("compOllama", { ready: false, text: t("comp.ollamaUnknown") });
+  } else if (ollama.installed) {
+    setComponentRow("compOllama", { ready: false, text: t("comp.ollamaStopped"), action: t("comp.ollamaStart"), onAction: () => runComponentTask(() => window.desktop.startOllama()) });
+  } else {
+    setComponentRow("compOllama", { ready: false, text: t("comp.ollamaMissing"), action: t("comp.ollamaInstall"), onAction: () => runComponentTask(() => window.desktop.installOllama()) });
+  }
+
+  if (glm.available) {
+    setComponentRow("compGlm", { ready: true, text: t("comp.glmReady") });
+  } else if (desktop && ollama.installed) {
+    setComponentRow("compGlm", { ready: false, text: t("comp.glmMissing"), action: t("comp.glmPull"), onAction: () => runComponentTask(() => window.desktop.pullModel()) });
+  } else {
+    setComponentRow("compGlm", { ready: false, text: ollama.running ? t("comp.glmMissing") : t("comp.glmNeedsOllama") });
+  }
+
+  componentsNote.textContent = desktop ? t("comp.desktopNote") : localEngines ? t("comp.serverNote") : t("comp.browserNote");
+  componentsCancelBtn.classList.toggle("hidden", !componentsBusy);
+}
+
+function showComponentsProgress(text, fraction) {
+  componentsProgress.classList.remove("hidden");
+  componentsProgressText.textContent = text;
+  if (fraction === null || fraction === undefined) {
+    componentsProgressBar.removeAttribute("value"); // indeterminate
+  } else {
+    componentsProgressBar.value = Math.max(0, Math.min(1, fraction));
+  }
+}
+
+function onComponentsProgress(data) {
+  if (!data) return;
+  if (data.phase === "download") {
+    const text = data.total
+      ? t("comp.phase.download", { done: formatBytes(data.completed), total: formatBytes(data.total) })
+      : t("comp.phase.downloadUnknown", { done: formatBytes(data.completed) });
+    showComponentsProgress(text, data.total ? data.completed / data.total : null);
+  } else if (data.phase === "pull") {
+    const text = data.total
+      ? t("comp.phase.pull", { done: formatBytes(data.completed), total: formatBytes(data.total) })
+      : t("comp.phase.pullStatus", { status: data.status || "..." });
+    showComponentsProgress(text, data.total ? data.completed / data.total : null);
+  } else if (data.phase) {
+    showComponentsProgress(t(`comp.phase.${data.phase}`), null);
+  }
+}
+
+function cleanIpcError(error) {
+  return String((error && error.message) || error)
+    .replace(/^Error invoking remote method '[^']+': /, "")
+    .replace(/^Error: /, "");
+}
+
+async function runComponentTask(task) {
+  if (componentsBusy) return;
+  componentsBusy = true;
+  showComponentsProgress("", null);
+  renderComponents();
+  try {
+    componentsState = await task();
+    const glmReady = componentsState?.glm?.available;
+    componentsProgressText.textContent = glmReady ? t("comp.done") : componentsState?.ollama?.running ? t("comp.ollamaReady") : "";
+    componentsProgressBar.value = 1;
+  } catch (error) {
+    const message = cleanIpcError(error);
+    componentsProgressText.textContent = /abort|cancel/i.test(message) ? t("comp.cancelled") : t("comp.failed", { error: message });
+    componentsProgressBar.value = 0;
+  } finally {
+    componentsBusy = false;
+    await probeLocalEngines();
+    renderComponents();
+  }
+}
+
+async function refreshComponents() {
+  if (window.desktop) {
+    try {
+      componentsState = await window.desktop.getComponents();
+    } catch {
+      componentsState = null;
+    }
+  } else {
+    await probeLocalEngines();
+  }
+  renderComponents();
+}
+
+function openComponentsModal() {
+  if (!componentsModal) return;
+  if (!componentsBusy) componentsProgress.classList.add("hidden");
+  renderComponents();
+  componentsModal.classList.remove("hidden");
+  refreshComponents();
+}
+
+function closeComponentsModal() {
+  componentsModal?.classList.add("hidden");
+}
+
+// Once, in the desktop app: offer GLM-OCR when it is not set up yet.
+function maybeOfferComponents() {
+  if (!window.desktop || !localEngines || localEngines.glm?.available) return;
+  if (!uiProfile.configured || localStorage.getItem(COMPONENTS_OFFERED_KEY)) return;
+  if (setupModal && !setupModal.classList.contains("hidden")) return;
+  localStorage.setItem(COMPONENTS_OFFERED_KEY, "1");
+  openComponentsModal();
+}
+
+if (window.desktop) {
+  window.desktop.onProgress(onComponentsProgress);
+}
+document.getElementById("openComponentsBtn")?.addEventListener("click", () => {
+  document.getElementById("settingsMenu")?.removeAttribute("open");
+  openComponentsModal();
+});
+document.getElementById("manageEnginesBtn")?.addEventListener("click", openComponentsModal);
+componentsCloseBtn?.addEventListener("click", closeComponentsModal);
+componentsCancelBtn?.addEventListener("click", () => window.desktop?.cancel());
+componentsModal?.addEventListener("click", (event) => {
+  if (event.target === componentsModal) closeComponentsModal();
+});
+
 // The installed Tesseract behind the same small interface the browser worker has,
 // so the existing variant and quality logic runs unchanged.
 function createLocalTesseractWorker(language) {
@@ -5877,6 +6120,7 @@ if (setupSaveBtn) {
     closeSetupModal();
     scheduleSave();
     setStatus("Setup saved.");
+    maybeOfferComponents();
   });
 }
 
@@ -6219,6 +6463,11 @@ function isTextEntryTarget(target) {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && componentsModal && !componentsModal.classList.contains("hidden")) {
+    closeComponentsModal();
+    return;
+  }
+
   if (event.key === "Escape" && editorSettingsModal && !editorSettingsModal.classList.contains("hidden")) {
     closeEditorSettingsModal();
     return;
@@ -6285,7 +6534,7 @@ if (uiProfile.configured) {
 }
 loadApiKey();
 restoreSession();
-probeLocalEngines();
+probeLocalEngines().then(maybeOfferComponents);
 deskewAngle = Number(deskewAngleRange.value) || 0;
 deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
 refreshProjectSelect();
