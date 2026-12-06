@@ -44,6 +44,7 @@ const ocrLangSelect = document.getElementById("ocrLangSelect");
 const psmSelect = document.getElementById("psmSelect");
 const typefaceSelect = document.getElementById("typefaceSelect");
 const typefaceStatus = document.getElementById("typefaceStatus");
+const typefaceSubclassSelect = document.getElementById("typefaceSubclassSelect");
 const detectTypefaceBtn = document.getElementById("detectTypefaceBtn");
 const autoPrepToggle = document.getElementById("autoPrepToggle");
 const ocrUseVisualToolsToggle = document.getElementById("ocrUseVisualToolsToggle");
@@ -358,23 +359,36 @@ const translations = {
     "typeface.label": "Typeface",
     "typeface.auto": "Automatic",
     "typeface.autoWith": "Automatic: {typeface}",
-    "typeface.fraktur": "Fraktur",
+    "typeface.blackletter": "Fraktur style (blackletter)",
     "typeface.antiqua": "Antiqua (roman)",
-    "typeface.mixed": "Mixed (Fraktur and antiqua)",
+    "typeface.mixed": "Mixed (Fraktur style and antiqua)",
     "typeface.unknown": "Not determined",
-    "typeface.short.fraktur": "Fraktur",
+    "typeface.short.blackletter": "Fraktur style",
     "typeface.short.antiqua": "Antiqua",
     "typeface.short.mixed": "Mixed",
+    "typeface.subclassLabel": "Style",
+    "typeface.subclassNone": "Not specified",
+    "typeface.sub.fraktur": "Fraktur",
+    "typeface.sub.schwabacher": "Schwabacher",
+    "typeface.sub.textura": "Textura",
+    "typeface.sub.rotunda": "Rotunda",
+    "typeface.sub.renaissance": "Renaissance antiqua (Garamond, Caslon)",
+    "typeface.sub.transitional": "Transitional antiqua (Baskerville)",
+    "typeface.sub.didone": "Didone (Bodoni, Didot, Walbaum)",
+    "typeface.sub.egyptienne": "Egyptienne (slab serif)",
+    "typeface.sub.grotesk": "Grotesque (sans serif)",
+    "typeface.sub.script": "Printed script",
+    "typeface.reportSubclass": "Style, chosen by hand: {name}",
     "typeface.detect": "Detect typeface",
     "typeface.detecting": "Detecting typeface…",
     "typeface.waiting": "Waiting for the typeface detection to finish…",
     "typeface.notAnalysed": "Not analysed yet",
-    "typeface.detected.fraktur": "Fraktur detected",
+    "typeface.detected.blackletter": "Fraktur style detected",
     "typeface.detected.antiqua": "Antiqua detected",
-    "typeface.detected.mixed": "Fraktur and antiqua detected",
+    "typeface.detected.mixed": "Mixed: Fraktur style and antiqua detected",
     "typeface.detected.unknown": "Typeface could not be determined",
     "typeface.manual": "Chosen by hand · detected: {typeface}",
-    "typeface.blockCount": "{fraktur} of {total} blocks in Fraktur",
+    "typeface.blockCount": "{blackletter} of {total} blocks in Fraktur style",
     "typeface.failed": "Typeface detection failed: {message}",
     "typeface.report": "Typeface: {typeface} ({source})",
     "typeface.sourceAuto": "detected automatically",
@@ -546,23 +560,36 @@ const translations = {
     "typeface.label": "Typsnitt",
     "typeface.auto": "Automatiskt",
     "typeface.autoWith": "Automatiskt: {typeface}",
-    "typeface.fraktur": "Fraktur",
+    "typeface.blackletter": "Frakturstil",
     "typeface.antiqua": "Antikva",
-    "typeface.mixed": "Blandat (fraktur och antikva)",
+    "typeface.mixed": "Blandat (frakturstil och antikva)",
     "typeface.unknown": "Inte avgjort",
-    "typeface.short.fraktur": "Fraktur",
+    "typeface.short.blackletter": "Frakturstil",
     "typeface.short.antiqua": "Antikva",
     "typeface.short.mixed": "Blandat",
+    "typeface.subclassLabel": "Stil",
+    "typeface.subclassNone": "Inte angiven",
+    "typeface.sub.fraktur": "Fraktur",
+    "typeface.sub.schwabacher": "Schwabacher",
+    "typeface.sub.textura": "Textura",
+    "typeface.sub.rotunda": "Rotunda",
+    "typeface.sub.renaissance": "Renässansantikva (Garamond, Caslon)",
+    "typeface.sub.transitional": "Övergångsantikva (Baskerville)",
+    "typeface.sub.didone": "Nyantikva (Bodoni, Didot, Walbaum)",
+    "typeface.sub.egyptienne": "Egyptienne",
+    "typeface.sub.grotesk": "Grotesk",
+    "typeface.sub.script": "Tryckt skrivstil",
+    "typeface.reportSubclass": "Stil, valt för hand: {name}",
     "typeface.detect": "Analysera typsnitt",
     "typeface.detecting": "Analyserar typsnitt…",
     "typeface.waiting": "Väntar på att typsnittsanalysen blir klar…",
     "typeface.notAnalysed": "Inte analyserat än",
-    "typeface.detected.fraktur": "Fraktur upptäckt",
+    "typeface.detected.blackletter": "Frakturstil upptäckt",
     "typeface.detected.antiqua": "Antikva upptäckt",
-    "typeface.detected.mixed": "Fraktur och antikva upptäckt",
+    "typeface.detected.mixed": "Blandat: frakturstil och antikva upptäckt",
     "typeface.detected.unknown": "Typsnittet gick inte att avgöra",
     "typeface.manual": "Valt för hand · upptäckt: {typeface}",
-    "typeface.blockCount": "{fraktur} av {total} block i fraktur",
+    "typeface.blockCount": "{blackletter} av {total} block i frakturstil",
     "typeface.failed": "Typsnittsanalysen misslyckades: {message}",
     "typeface.report": "Typsnitt: {typeface} ({source})",
     "typeface.sourceAuto": "upptäckt automatiskt",
@@ -1086,14 +1113,36 @@ function setOcrReport(report) {
 // With reading-order blocks marked, each block is classified on its own;
 // otherwise up to three horizontal bands of the page (or work area) are, so a
 // page whose bands disagree is reported as mixed.
+//
+// Classes are hierarchical. Level 1 is what picks the OCR model and is what
+// gets detected: "blackletter" (Fraktur style: Fraktur, Schwabacher, Textura,
+// Rotunda; a Fraktur model), "antiqua" (all roman faces including grotesque
+// and printed script; the roman model) and "mixed". Level 2, the subclass
+// (TYPEFACE_SUBCLASSES), is only set by hand for now: detecting it needs
+// labelled examples, which reviewed pages will provide later. Handwriting
+// (latinsk kursiv, nygotisk kursiv) is out of scope; "handwriting" is reserved
+// as a level-1 value, but nothing detects or offers it.
 
 // OCR language preselected in step 3 for each typeface class. Antiqua (and an
 // undetermined result) falls back to the document language the user chose.
 // The first model named is Tesseract's primary model for the page.
-const TYPEFACE_OCR_LANGUAGE = { fraktur: "frk+swe", mixed: "swe+frk" };
+const TYPEFACE_OCR_LANGUAGE = { blackletter: "frk+swe", mixed: "swe+frk" };
 // ISO 15924 codes for PAGE XML primaryScript ("Latf - Latin (Fraktur variant)",
 // "Latn - Latin") and ground-truth metadata.
-const TYPEFACE_SCRIPT = { fraktur: "Latf", antiqua: "Latn", mixed: "Latf+Latn" };
+const TYPEFACE_SCRIPT = { blackletter: "Latf", antiqua: "Latn", mixed: "Latf+Latn" };
+// Level-2 subclasses; fontFamily is the value for PAGE XML TextStyle/@fontFamily.
+const TYPEFACE_SUBCLASSES = [
+  { id: "fraktur", family: "blackletter", fontFamily: "Fraktur" },
+  { id: "schwabacher", family: "blackletter", fontFamily: "Schwabacher" },
+  { id: "textura", family: "blackletter", fontFamily: "Textura" },
+  { id: "rotunda", family: "blackletter", fontFamily: "Rotunda" },
+  { id: "renaissance", family: "antiqua", fontFamily: "Renaissance antiqua" },
+  { id: "transitional", family: "antiqua", fontFamily: "Transitional antiqua" },
+  { id: "didone", family: "antiqua", fontFamily: "Didone" },
+  { id: "egyptienne", family: "antiqua", fontFamily: "Egyptienne" },
+  { id: "grotesk", family: "antiqua", fontFamily: "Grotesque" },
+  { id: "script", family: "antiqua", fontFamily: "Script" },
+];
 const TYPEFACE_MODELS = { roman: "swe", fraktur: "frk" };
 // One model's error must be at least this many times the other's for a call,
 // and the confidences must differ by at least TYPEFACE_MIN_CONF_DIFF points.
@@ -1123,6 +1172,61 @@ function getTypefaceScript(typeface = getEffectiveTypeface()) {
 
 function typefaceName(typeface) {
   return t(`typeface.${typeface || "unknown"}`);
+}
+
+function getTypefaceSubclass() {
+  const id = typefaceState?.subclass;
+  return TYPEFACE_SUBCLASSES.find((item) => item.id === id) || null;
+}
+
+// Drop a hand-set subclass that no longer fits the level-1 class (a mixed or
+// undetermined page accepts any subclass).
+function reconcileTypefaceSubclass() {
+  const subclass = getTypefaceSubclass();
+  const effective = getEffectiveTypeface();
+  if (subclass && (effective === "blackletter" || effective === "antiqua") && subclass.family !== effective) {
+    typefaceState.subclass = "";
+  }
+}
+
+// Older saved state used "fraktur" as the level-1 class.
+function normalizeTypefaceState(state) {
+  if (!state || typeof state !== "object") {
+    return null;
+  }
+  const level1 = (value) => (value === "fraktur" ? "blackletter" : value);
+  return {
+    ...state,
+    detected: level1(state.detected) || "unknown",
+    choice: level1(state.choice) || "auto",
+    subclass: typeof state.subclass === "string" ? state.subclass : "",
+    samples: Array.isArray(state.samples) ? state.samples.map((sample) => ({ ...sample, typeface: level1(sample.typeface) })) : [],
+  };
+}
+
+function renderTypefaceSubclassOptions() {
+  if (!typefaceSubclassSelect) {
+    return;
+  }
+  const effective = getEffectiveTypeface();
+  const families = effective === "blackletter" || effective === "antiqua" ? [effective] : ["blackletter", "antiqua"];
+  typefaceSubclassSelect.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = t("typeface.subclassNone");
+  typefaceSubclassSelect.appendChild(none);
+  families.forEach((family) => {
+    const group = document.createElement("optgroup");
+    group.label = t(`typeface.short.${family}`);
+    TYPEFACE_SUBCLASSES.filter((item) => item.family === family).forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = t(`typeface.sub.${item.id}`);
+      group.appendChild(option);
+    });
+    typefaceSubclassSelect.appendChild(group);
+  });
+  typefaceSubclassSelect.value = getTypefaceSubclass()?.id || "";
 }
 
 function sameRect(a, b) {
@@ -1204,20 +1308,20 @@ function classifyTypefaceSample(roman, fraktur) {
   const diff = fraktur.confidence - roman.confidence;
   const ratio = Math.max(1, 100 - roman.confidence) / Math.max(1, 100 - fraktur.confidence);
   if (ratio >= TYPEFACE_ERROR_RATIO && diff >= TYPEFACE_MIN_CONF_DIFF) {
-    return "fraktur";
+    return "blackletter";
   }
   if (ratio <= 1 / TYPEFACE_ERROR_RATIO && -diff >= TYPEFACE_MIN_CONF_DIFF) {
     return "antiqua";
   }
   const longSRate = fraktur.longS / Math.max(1, fraktur.letters);
   if (longSRate >= TYPEFACE_LONG_S_RATE && ratio > 1 / TYPEFACE_ERROR_RATIO) {
-    return "fraktur";
+    return "blackletter";
   }
   return "unknown";
 }
 
 function combineTypefaces(classes) {
-  const found = new Set(classes.filter((item) => item === "fraktur" || item === "antiqua"));
+  const found = new Set(classes.filter((item) => item === "blackletter" || item === "antiqua"));
   if (found.size > 1) {
     return "mixed";
   }
@@ -1251,6 +1355,7 @@ function updateTypefaceUI() {
     autoOption.textContent = analysed && detected !== "unknown" ? t("typeface.autoWith", { typeface: t(`typeface.short.${detected}`) }) : t("typeface.auto");
   }
   typefaceSelect.value = typefaceState?.choice || "auto";
+  renderTypefaceSubclassOptions();
 
   let status;
   if (typefaceDetectionPromise) {
@@ -1264,7 +1369,7 @@ function updateTypefaceUI() {
     const blocks = (typefaceState.samples || []).filter((item) => item.kind === "block");
     if (detected === "mixed" && blocks.length) {
       status += ` · ${t("typeface.blockCount", {
-        fraktur: blocks.filter((item) => item.typeface === "fraktur").length,
+        blackletter: blocks.filter((item) => item.typeface === "blackletter").length,
         total: blocks.length,
       })}`;
     }
@@ -1286,12 +1391,16 @@ function formatTypefaceReport() {
       source: manual ? t("typeface.sourceManual") : t("typeface.sourceAuto"),
     }),
   ];
+  const subclass = getTypefaceSubclass();
+  if (subclass) {
+    lines.push(t("typeface.reportSubclass", { name: t(`typeface.sub.${subclass.id}`) }));
+  }
   (typefaceState.samples || []).forEach((sample) => {
     const labelKey = sample.kind === "block" ? "typeface.sampleBlock" : sample.kind === "band" ? "typeface.sampleBand" : "typeface.samplePage";
     lines.push(
       `- ${t("typeface.reportSample", {
         label: t(labelKey, { n: sample.index }),
-        typeface: typefaceName(sample.typeface),
+        typeface: sample.typeface === "unknown" ? typefaceName("unknown") : t(`typeface.short.${sample.typeface}`),
         roman: Math.round(sample.roman.confidence),
         fraktur: Math.round(sample.fraktur.confidence),
         longS: sample.fraktur.longS,
@@ -1352,12 +1461,14 @@ function detectTypeface() {
       typefaceState = {
         detected,
         choice: previous.choice || "auto",
+        subclass: previous.subclass || "",
         baseLanguage: previous.baseLanguage || (isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value),
         scope: sequenceRects.length ? "blocks" : "page",
         method: `tesseract ${TYPEFACE_MODELS.roman} vs ${TYPEFACE_MODELS.fraktur}, word-confidence error ratio`,
         samples,
         timestamp: new Date().toISOString(),
       };
+      reconcileTypefaceSubclass();
       applyTypefaceLanguage();
       setStatus(t(`typeface.detected.${getEffectiveTypeface()}`));
       return typefaceState;
@@ -1505,7 +1616,14 @@ function getAppState() {
     ocrRunReport,
     // Typeface class (detected and/or chosen), with its ISO 15924 script code
     // for PAGE XML primaryScript and ground-truth metadata.
-    typeface: typefaceState ? { ...typefaceState, effective: getEffectiveTypeface(), script: getTypefaceScript() } : null,
+    typeface: typefaceState
+      ? {
+          ...typefaceState,
+          effective: getEffectiveTypeface(),
+          script: getTypefaceScript(),
+          fontFamily: getTypefaceSubclass()?.fontFamily || "",
+        }
+      : null,
   };
 }
 
@@ -1536,7 +1654,7 @@ function applyAppState(state) {
     ocrLangSelect.value = "eng+swe";
   }
   psmSelect.value = state.psmMode || "4";
-  typefaceState = state.typeface && typeof state.typeface === "object" ? state.typeface : null;
+  typefaceState = normalizeTypefaceState(state.typeface);
   updateTypefaceUI();
   autoPrepToggle.checked = state.autoPrep !== false;
   ocrUseVisualToolsToggle.checked = state.ocrUseVisualTools !== false;
@@ -3836,10 +3954,10 @@ function renderBlockList() {
     name.textContent = t("label.blockN", { n: index + 1 });
     info.appendChild(name);
     const blockTypeface = getBlockTypeface(index);
-    if (blockTypeface === "fraktur" || blockTypeface === "antiqua") {
+    if (blockTypeface === "blackletter" || blockTypeface === "antiqua") {
       const typefaceTag = document.createElement("span");
       typefaceTag.className = "block-cube-typeface";
-      typefaceTag.textContent = typefaceName(blockTypeface);
+      typefaceTag.textContent = t(`typeface.short.${blockTypeface}`);
       info.appendChild(typefaceTag);
     }
     const editedCount = getBlockEditedCount(index);
@@ -4276,7 +4394,7 @@ imageInput.addEventListener("change", async () => {
     setActiveStep(2);
     scheduleSave();
     // Classify the typeface in the background; it preselects the OCR language.
-    typefaceState = { detected: "unknown", choice: "auto", baseLanguage: selectedDocLanguage, samples: [] };
+    typefaceState = { detected: "unknown", choice: "auto", subclass: "", baseLanguage: selectedDocLanguage, samples: [] };
     detectTypeface();
   } catch (error) {
     setStatus(`Failed to load file: ${error.message}`);
@@ -5014,7 +5132,31 @@ if (typefaceSelect) {
       };
     }
     typefaceState.choice = typefaceSelect.value || "auto";
+    reconcileTypefaceSubclass();
     applyTypefaceLanguage();
+    updateTypefaceUI();
+    setOcrReport(ocrRunReport);
+    scheduleSave();
+  });
+}
+if (typefaceSubclassSelect) {
+  typefaceSubclassSelect.addEventListener("change", () => {
+    if (!typefaceState) {
+      typefaceState = {
+        detected: "unknown",
+        choice: "auto",
+        baseLanguage: isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value,
+        samples: [],
+      };
+    }
+    typefaceState.subclass = typefaceSubclassSelect.value || "";
+    // A subclass implies its level-1 family unless the page is mixed.
+    const subclass = getTypefaceSubclass();
+    const effective = getEffectiveTypeface();
+    if (subclass && effective !== "mixed" && subclass.family !== effective) {
+      typefaceState.choice = subclass.family;
+      applyTypefaceLanguage();
+    }
     updateTypefaceUI();
     setOcrReport(ocrRunReport);
     scheduleSave();

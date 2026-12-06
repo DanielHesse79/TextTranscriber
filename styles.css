@@ -628,6 +628,11 @@ progress::-moz-progress-bar {
   border-left: 1px solid var(--rule);
 }
 
+/* The subclass is expert detail; Simple mode keeps only the level-1 choice. */
+body.is-simple .typeface-subclass-field {
+  display: none;
+}
+
 .typeface-status {
   font-size: 0.9375rem;
   color: var(--ink-2);
