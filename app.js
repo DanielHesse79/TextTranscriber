@@ -42,6 +42,9 @@ const thresholdRange = document.getElementById("thresholdRange");
 const resetEnhanceBtn = document.getElementById("resetEnhanceBtn");
 const ocrLangSelect = document.getElementById("ocrLangSelect");
 const psmSelect = document.getElementById("psmSelect");
+const typefaceSelect = document.getElementById("typefaceSelect");
+const typefaceStatus = document.getElementById("typefaceStatus");
+const detectTypefaceBtn = document.getElementById("detectTypefaceBtn");
 const autoPrepToggle = document.getElementById("autoPrepToggle");
 const ocrUseVisualToolsToggle = document.getElementById("ocrUseVisualToolsToggle");
 const autoDeskewToggle = document.getElementById("autoDeskewToggle");
@@ -187,6 +190,9 @@ let pendingLineModeInit = null;
 let simpleMode = true;
 let guidedStep = 1;
 let ocrRunReport = null;
+// Typeface class of the scan (Fraktur, antiqua or mixed), see detectTypeface().
+let typefaceState = null;
+let typefaceDetectionPromise = null;
 let uiProfile = {
   configured: false,
   textSize: "large",
@@ -347,6 +353,36 @@ const translations = {
     "docLang.mixed": "English + Swedish",
     "docLang.swe": "Swedish",
     "docLang.eng": "English",
+    "docLang.fraktur": "Fraktur + Swedish",
+    "docLang.mixedTypeface": "Swedish + Fraktur (mixed)",
+    "typeface.label": "Typeface",
+    "typeface.auto": "Automatic",
+    "typeface.autoWith": "Automatic: {typeface}",
+    "typeface.fraktur": "Fraktur",
+    "typeface.antiqua": "Antiqua (roman)",
+    "typeface.mixed": "Mixed (Fraktur and antiqua)",
+    "typeface.unknown": "Not determined",
+    "typeface.short.fraktur": "Fraktur",
+    "typeface.short.antiqua": "Antiqua",
+    "typeface.short.mixed": "Mixed",
+    "typeface.detect": "Detect typeface",
+    "typeface.detecting": "Detecting typeface…",
+    "typeface.waiting": "Waiting for the typeface detection to finish…",
+    "typeface.notAnalysed": "Not analysed yet",
+    "typeface.detected.fraktur": "Fraktur detected",
+    "typeface.detected.antiqua": "Antiqua detected",
+    "typeface.detected.mixed": "Fraktur and antiqua detected",
+    "typeface.detected.unknown": "Typeface could not be determined",
+    "typeface.manual": "Chosen by hand · detected: {typeface}",
+    "typeface.blockCount": "{fraktur} of {total} blocks in Fraktur",
+    "typeface.failed": "Typeface detection failed: {message}",
+    "typeface.report": "Typeface: {typeface} ({source})",
+    "typeface.sourceAuto": "detected automatically",
+    "typeface.sourceManual": "chosen by hand",
+    "typeface.reportSample": "{label}: {typeface} · confidence roman {roman} / Fraktur {fraktur} · ſ {longS}",
+    "typeface.sampleBand": "Page band {n}",
+    "typeface.sampleBlock": "Block {n}",
+    "typeface.samplePage": "Page",
     "editorSettings.title": "AI and editing",
     "editorSettings.help": "The API key is stored only on this computer and is never included in exported projects.",
     "clips.title": "Clips",
@@ -505,6 +541,36 @@ const translations = {
     "docLang.mixed": "Engelska + svenska",
     "docLang.swe": "Svenska",
     "docLang.eng": "Engelska",
+    "docLang.fraktur": "Fraktur + svenska",
+    "docLang.mixedTypeface": "Svenska + fraktur (blandat)",
+    "typeface.label": "Typsnitt",
+    "typeface.auto": "Automatiskt",
+    "typeface.autoWith": "Automatiskt: {typeface}",
+    "typeface.fraktur": "Fraktur",
+    "typeface.antiqua": "Antikva",
+    "typeface.mixed": "Blandat (fraktur och antikva)",
+    "typeface.unknown": "Inte avgjort",
+    "typeface.short.fraktur": "Fraktur",
+    "typeface.short.antiqua": "Antikva",
+    "typeface.short.mixed": "Blandat",
+    "typeface.detect": "Analysera typsnitt",
+    "typeface.detecting": "Analyserar typsnitt…",
+    "typeface.waiting": "Väntar på att typsnittsanalysen blir klar…",
+    "typeface.notAnalysed": "Inte analyserat än",
+    "typeface.detected.fraktur": "Fraktur upptäckt",
+    "typeface.detected.antiqua": "Antikva upptäckt",
+    "typeface.detected.mixed": "Fraktur och antikva upptäckt",
+    "typeface.detected.unknown": "Typsnittet gick inte att avgöra",
+    "typeface.manual": "Valt för hand · upptäckt: {typeface}",
+    "typeface.blockCount": "{fraktur} av {total} block i fraktur",
+    "typeface.failed": "Typsnittsanalysen misslyckades: {message}",
+    "typeface.report": "Typsnitt: {typeface} ({source})",
+    "typeface.sourceAuto": "upptäckt automatiskt",
+    "typeface.sourceManual": "valt för hand",
+    "typeface.reportSample": "{label}: {typeface} · säkerhet antikva {roman} / fraktur {fraktur} · ſ {longS}",
+    "typeface.sampleBand": "Sidband {n}",
+    "typeface.sampleBlock": "Block {n}",
+    "typeface.samplePage": "Sidan",
     "editorSettings.title": "AI och redigering",
     "editorSettings.help": "API-nyckeln sparas bara på den här datorn och följer aldrig med i exporterade projekt.",
     "clips.title": "Urklipp",
@@ -758,6 +824,7 @@ function applyI18n() {
   if (placeholderText) placeholderText.textContent = t("placeholder.source");
   if (transcriptArea) transcriptArea.placeholder = t("placeholder.transcript");
   if (lineEditArea) lineEditArea.placeholder = t("placeholder.lineEditor");
+  updateTypefaceUI();
 }
 
 function clamp(value, min, max) {
@@ -962,7 +1029,7 @@ function formatOcrReport(report) {
   if (report.qualityMode) {
     lines.push("Quality mode: ON (exhaustive OCR variants)");
   }
-  if (OCR_SWEDISH_BIAS && (report.language || "").includes("swe")) {
+  if (OCR_SWEDISH_BIAS && (report.language || "").includes("swe") && !isFrakturLanguage(report.language)) {
     lines.push("Swedish bias: ON");
   }
 
@@ -996,10 +1063,318 @@ function setOcrReport(report) {
   if (!ocrInsightsText) {
     return;
   }
-  ocrInsightsText.textContent = formatOcrReport(report);
+  const typefaceText = formatTypefaceReport();
+  const reportText = formatOcrReport(report);
+  ocrInsightsText.textContent = typefaceText ? `${typefaceText}\n\n${reportText}` : reportText;
   if (ocrInsights && report) {
     ocrInsights.open = true;
   }
+}
+
+// ---------- Typeface detection (Fraktur / antiqua / mixed) ----------
+//
+// Detection runs in the browser with the OCR engine already in use: the same
+// sample crops are read once with a roman model (tessdata "swe") and once with
+// a Fraktur model (tessdata "frk"), and the model that reads the crop with a
+// clearly lower error (100 minus mean word confidence) names the typeface. The
+// error ratio is used rather than a fixed confidence gap because the two
+// models are not symmetric: the Fraktur model reads clean antiqua almost as
+// well as the roman model, while the roman model loses much more on Fraktur.
+// Long-s hits (ſ) in the Fraktur reading break near-ties. No extra library or
+// server is needed; the cost is two recognitions per sample.
+//
+// With reading-order blocks marked, each block is classified on its own;
+// otherwise up to three horizontal bands of the page (or work area) are, so a
+// page whose bands disagree is reported as mixed.
+
+// OCR language preselected in step 3 for each typeface class. Antiqua (and an
+// undetermined result) falls back to the document language the user chose.
+// The first model named is Tesseract's primary model for the page.
+const TYPEFACE_OCR_LANGUAGE = { fraktur: "frk+swe", mixed: "swe+frk" };
+// ISO 15924 codes for PAGE XML primaryScript ("Latf - Latin (Fraktur variant)",
+// "Latn - Latin") and ground-truth metadata.
+const TYPEFACE_SCRIPT = { fraktur: "Latf", antiqua: "Latn", mixed: "Latf+Latn" };
+const TYPEFACE_MODELS = { roman: "swe", fraktur: "frk" };
+// One model's error must be at least this many times the other's for a call,
+// and the confidences must differ by at least TYPEFACE_MIN_CONF_DIFF points.
+const TYPEFACE_ERROR_RATIO = 1.4;
+const TYPEFACE_MIN_CONF_DIFF = 3;
+// Share of letters read as long s (ſ) by the Fraktur model that settles a near-tie.
+const TYPEFACE_LONG_S_RATE = 0.012;
+const TYPEFACE_MAX_SAMPLE_PIXELS = 3000000;
+// Below three bands of this height the page is read as one sample.
+const TYPEFACE_MIN_BAND_HEIGHT = 200;
+const TYPEFACE_MAX_BLOCKS = 8;
+
+function isFrakturLanguage(lang) {
+  return /(^|\+)frk(\+|$)/.test(lang || "");
+}
+
+function getEffectiveTypeface() {
+  if (!typefaceState) {
+    return "unknown";
+  }
+  return typefaceState.choice && typefaceState.choice !== "auto" ? typefaceState.choice : typefaceState.detected || "unknown";
+}
+
+function getTypefaceScript(typeface = getEffectiveTypeface()) {
+  return TYPEFACE_SCRIPT[typeface] || "";
+}
+
+function typefaceName(typeface) {
+  return t(`typeface.${typeface || "unknown"}`);
+}
+
+function sameRect(a, b) {
+  return Boolean(a && b) && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+// Per-block result for the block at this index, matched on geometry so a
+// reordered block keeps its result and a moved or resized one loses it.
+function getBlockTypeface(index) {
+  const rect = sequenceRects[index];
+  if (!rect || !typefaceState || !Array.isArray(typefaceState.samples)) {
+    return null;
+  }
+  const sample = typefaceState.samples.find((item) => item.kind === "block" && sameRect(item.blockRect, rect));
+  return sample ? sample.typeface : null;
+}
+
+function blocksNeedTypefaceDetection() {
+  if (!sequenceRects.length) {
+    return false;
+  }
+  return sequenceRects.slice(0, TYPEFACE_MAX_BLOCKS).some((_, index) => getBlockTypeface(index) === null);
+}
+
+// Keep a sample crop within a pixel budget by taking a centred horizontal
+// strip, so a large block or page band stays quick to read twice.
+function limitTypefaceSampleRect(rect) {
+  if (rect.w * rect.h <= TYPEFACE_MAX_SAMPLE_PIXELS) {
+    return { ...rect };
+  }
+  const h = Math.max(40, Math.floor(TYPEFACE_MAX_SAMPLE_PIXELS / Math.max(1, rect.w)));
+  return { x: rect.x, y: Math.round(rect.y + (rect.h - h) / 2), w: rect.w, h: Math.min(rect.h, h) };
+}
+
+function getTypefaceSampleRegions() {
+  if (sequenceRects.length) {
+    return sequenceRects.slice(0, TYPEFACE_MAX_BLOCKS).map((rect, index) => ({
+      kind: "block",
+      index: index + 1,
+      blockRect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+      rect: limitTypefaceSampleRect(rect),
+    }));
+  }
+  const area = ocrRegion || { x: 0, y: 0, w: scanImage.naturalWidth, h: scanImage.naturalHeight };
+  if (area.h < TYPEFACE_MIN_BAND_HEIGHT * 3) {
+    return [{ kind: "page", index: 1, rect: limitTypefaceSampleRect(area) }];
+  }
+  // Three contiguous bands (top, middle, bottom), each trimmed to a centred
+  // strip within the pixel budget; bands that disagree make the page mixed.
+  const bandH = Math.floor(area.h / 3);
+  return [0, 1, 2].map((band) => ({
+    kind: "band",
+    index: band + 1,
+    rect: limitTypefaceSampleRect({ x: area.x, y: area.y + band * bandH, w: area.w, h: band === 2 ? area.h - 2 * bandH : bandH }),
+  }));
+}
+
+// Mean word confidence weighted by letters, over words with at least two
+// letters, so stray marks and punctuation do not decide the result.
+function measureTypefaceReading(result) {
+  const words = (result?.data?.words || [])
+    .map((word) => ({ letters: (String(word.text || "").match(/\p{L}/gu) || []).length, confidence: Number(word.confidence) || 0 }))
+    .filter((word) => word.letters >= 2);
+  const letters = words.reduce((sum, word) => sum + word.letters, 0);
+  const weighted = words.reduce((sum, word) => sum + word.confidence * word.letters, 0);
+  const text = String(result?.data?.text || "");
+  return {
+    words: words.length,
+    letters,
+    confidence: letters ? weighted / letters : 0,
+    longS: (text.match(/ſ/g) || []).length,
+  };
+}
+
+function classifyTypefaceSample(roman, fraktur) {
+  if (Math.max(roman.words, fraktur.words) < 3) {
+    return "unknown";
+  }
+  const diff = fraktur.confidence - roman.confidence;
+  const ratio = Math.max(1, 100 - roman.confidence) / Math.max(1, 100 - fraktur.confidence);
+  if (ratio >= TYPEFACE_ERROR_RATIO && diff >= TYPEFACE_MIN_CONF_DIFF) {
+    return "fraktur";
+  }
+  if (ratio <= 1 / TYPEFACE_ERROR_RATIO && -diff >= TYPEFACE_MIN_CONF_DIFF) {
+    return "antiqua";
+  }
+  const longSRate = fraktur.longS / Math.max(1, fraktur.letters);
+  if (longSRate >= TYPEFACE_LONG_S_RATE && ratio > 1 / TYPEFACE_ERROR_RATIO) {
+    return "fraktur";
+  }
+  return "unknown";
+}
+
+function combineTypefaces(classes) {
+  const found = new Set(classes.filter((item) => item === "fraktur" || item === "antiqua"));
+  if (found.size > 1) {
+    return "mixed";
+  }
+  return found.size ? [...found][0] : "unknown";
+}
+
+function hasOcrLanguageOption(lang) {
+  return Array.from(ocrLangSelect.options).some((option) => option.value === lang);
+}
+
+// Preselect the OCR language for the effective typeface (step 3).
+function applyTypefaceLanguage() {
+  if (!typefaceState) {
+    return;
+  }
+  const typeface = getEffectiveTypeface();
+  const lang = TYPEFACE_OCR_LANGUAGE[typeface] || typefaceState.baseLanguage || "eng+swe";
+  if (hasOcrLanguageOption(lang) && ocrLangSelect.value !== lang) {
+    ocrLangSelect.value = lang;
+  }
+}
+
+function updateTypefaceUI() {
+  if (!typefaceSelect || !typefaceStatus) {
+    return;
+  }
+  const detected = typefaceState?.detected || "unknown";
+  const analysed = Boolean(typefaceState && typefaceState.timestamp);
+  const autoOption = typefaceSelect.querySelector('option[value="auto"]');
+  if (autoOption) {
+    autoOption.textContent = analysed && detected !== "unknown" ? t("typeface.autoWith", { typeface: t(`typeface.short.${detected}`) }) : t("typeface.auto");
+  }
+  typefaceSelect.value = typefaceState?.choice || "auto";
+
+  let status;
+  if (typefaceDetectionPromise) {
+    status = t("typeface.detecting");
+  } else if (!analysed) {
+    status = t("typeface.notAnalysed");
+  } else if (typefaceState.choice && typefaceState.choice !== "auto") {
+    status = t("typeface.manual", { typeface: typefaceName(detected) });
+  } else {
+    status = t(`typeface.detected.${detected}`);
+    const blocks = (typefaceState.samples || []).filter((item) => item.kind === "block");
+    if (detected === "mixed" && blocks.length) {
+      status += ` · ${t("typeface.blockCount", {
+        fraktur: blocks.filter((item) => item.typeface === "fraktur").length,
+        total: blocks.length,
+      })}`;
+    }
+  }
+  typefaceStatus.textContent = status;
+  if (detectTypefaceBtn) {
+    detectTypefaceBtn.disabled = Boolean(typefaceDetectionPromise) || !scanImage.src;
+  }
+}
+
+function formatTypefaceReport() {
+  if (!typefaceState || !typefaceState.timestamp) {
+    return "";
+  }
+  const manual = typefaceState.choice && typefaceState.choice !== "auto";
+  const lines = [
+    t("typeface.report", {
+      typeface: typefaceName(getEffectiveTypeface()),
+      source: manual ? t("typeface.sourceManual") : t("typeface.sourceAuto"),
+    }),
+  ];
+  (typefaceState.samples || []).forEach((sample) => {
+    const labelKey = sample.kind === "block" ? "typeface.sampleBlock" : sample.kind === "band" ? "typeface.sampleBand" : "typeface.samplePage";
+    lines.push(
+      `- ${t("typeface.reportSample", {
+        label: t(labelKey, { n: sample.index }),
+        typeface: typefaceName(sample.typeface),
+        roman: Math.round(sample.roman.confidence),
+        fraktur: Math.round(sample.fraktur.confidence),
+        longS: sample.fraktur.longS,
+      })}`
+    );
+  });
+  return lines.join("\n");
+}
+
+async function createTypefaceWorker(lang) {
+  const worker = await window.Tesseract.createWorker(lang, 1);
+  await worker.setParameters({ tessedit_pageseg_mode: 3 });
+  return worker;
+}
+
+// Classify the scan's typeface and preselect the OCR language. Concurrent
+// calls share one run; runOcr waits for it so the preselection lands first.
+function detectTypeface() {
+  if (!scanImage.src || !window.Tesseract) {
+    return Promise.resolve(null);
+  }
+  if (typefaceDetectionPromise) {
+    return typefaceDetectionPromise;
+  }
+  const imageAtStart = scanImage.src;
+  typefaceDetectionPromise = (async () => {
+    const workers = [];
+    await Promise.resolve();
+    try {
+      setStatus(t("typeface.detecting"));
+      const regions = getTypefaceSampleRegions();
+      const [roman, fraktur] = await Promise.all([
+        createTypefaceWorker(TYPEFACE_MODELS.roman),
+        createTypefaceWorker(TYPEFACE_MODELS.fraktur),
+      ]);
+      workers.push(roman, fraktur);
+      const samples = [];
+      for (const region of regions) {
+        const canvas = rotateCanvas(buildOcrCanvas(region.rect, autoPrepToggle.checked), deskewAngle);
+        const [romanResult, frakturResult] = await Promise.all([roman.recognize(canvas), fraktur.recognize(canvas)]);
+        const romanReading = measureTypefaceReading(romanResult);
+        const frakturReading = measureTypefaceReading(frakturResult);
+        samples.push({
+          kind: region.kind,
+          index: region.index,
+          rect: region.rect,
+          ...(region.blockRect ? { blockRect: region.blockRect } : {}),
+          typeface: classifyTypefaceSample(romanReading, frakturReading),
+          roman: romanReading,
+          fraktur: frakturReading,
+        });
+      }
+      if (scanImage.src !== imageAtStart) {
+        return null;
+      }
+      const detected = combineTypefaces(samples.map((sample) => sample.typeface));
+      const previous = typefaceState || {};
+      typefaceState = {
+        detected,
+        choice: previous.choice || "auto",
+        baseLanguage: previous.baseLanguage || (isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value),
+        scope: sequenceRects.length ? "blocks" : "page",
+        method: `tesseract ${TYPEFACE_MODELS.roman} vs ${TYPEFACE_MODELS.fraktur}, word-confidence error ratio`,
+        samples,
+        timestamp: new Date().toISOString(),
+      };
+      applyTypefaceLanguage();
+      setStatus(t(`typeface.detected.${getEffectiveTypeface()}`));
+      return typefaceState;
+    } catch (error) {
+      setStatus(t("typeface.failed", { message: error?.message || String(error) }));
+      return null;
+    } finally {
+      await Promise.all(workers.map((worker) => worker.terminate().catch(() => {})));
+      typefaceDetectionPromise = null;
+      updateTypefaceUI();
+      setOcrReport(ocrRunReport);
+      renderBlockList();
+      scheduleSave();
+    }
+  })();
+  updateTypefaceUI();
+  return typefaceDetectionPromise;
 }
 
 // Reading-order blocks are drawn in the blue-pencil family, stepping the hue a
@@ -1128,6 +1503,9 @@ function getAppState() {
     simpleMode,
     guidedStep,
     ocrRunReport,
+    // Typeface class (detected and/or chosen), with its ISO 15924 script code
+    // for PAGE XML primaryScript and ground-truth metadata.
+    typeface: typefaceState ? { ...typefaceState, effective: getEffectiveTypeface(), script: getTypefaceScript() } : null,
   };
 }
 
@@ -1154,7 +1532,12 @@ function applyAppState(state) {
   }
 
   ocrLangSelect.value = state.ocrLanguage || "eng+swe";
+  if (!ocrLangSelect.value) {
+    ocrLangSelect.value = "eng+swe";
+  }
   psmSelect.value = state.psmMode || "4";
+  typefaceState = state.typeface && typeof state.typeface === "object" ? state.typeface : null;
+  updateTypefaceUI();
   autoPrepToggle.checked = state.autoPrep !== false;
   ocrUseVisualToolsToggle.checked = state.ocrUseVisualTools !== false;
   autoDeskewToggle.checked = state.autoDeskew !== false;
@@ -1410,6 +1793,7 @@ function createNewProject() {
     simpleMode: uiProfile.simpleMode !== false,
     guidedStep: 1,
     ocrRunReport: null,
+    typeface: null,
   };
   applyAppState(blank);
   scanImage.removeAttribute("src");
@@ -2632,10 +3016,12 @@ function getSanityScore(text, languageHint) {
     return 0;
   }
 
-  const letters = (sample.match(/[A-Za-zÅÄÖåäö]/g) || []).length;
+  // ſ, ꝛ and other letters common in Fraktur-era Swedish count as letters, so
+  // a verbatim Fraktur reading is not scored as noise.
+  const letters = (sample.match(/[A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ]/g) || []).length;
   const digits = (sample.match(/[0-9]/g) || []).length;
-  const symbols = (sample.match(/[^A-Za-zÅÄÖåäö0-9\s.,;:!?'"()\-\n]/g) || []).length;
-  const words = (sample.match(/[A-Za-zÅÄÖåäö]{2,}/g) || []);
+  const symbols = (sample.match(/[^A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ0-9\s.,;:!?'"()\-\n]/g) || []).length;
+  const words = (sample.match(/[A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ]{2,}/g) || []);
   const totalChars = sample.length;
   const letterRatio = letters / Math.max(1, totalChars);
   const symbolPenalty = symbols / Math.max(1, totalChars);
@@ -3449,6 +3835,13 @@ function renderBlockList() {
     name.className = "block-cube-name";
     name.textContent = t("label.blockN", { n: index + 1 });
     info.appendChild(name);
+    const blockTypeface = getBlockTypeface(index);
+    if (blockTypeface === "fraktur" || blockTypeface === "antiqua") {
+      const typefaceTag = document.createElement("span");
+      typefaceTag.className = "block-cube-typeface";
+      typefaceTag.textContent = typefaceName(blockTypeface);
+      info.appendChild(typefaceTag);
+    }
     const editedCount = getBlockEditedCount(index);
     if (editedCount > 0) {
       const editedBadge = document.createElement("span");
@@ -3771,6 +4164,10 @@ function setActiveStep(step) {
   if (activeTool !== "none" && activeStep !== 2 && !(activeStep === 1 && activeTool === "snip")) {
     setActiveTool("none");
   }
+  if (activeStep === 3 && scanImage.src && !typefaceDetectionPromise && blocksNeedTypefaceDetection()) {
+    detectTypeface();
+  }
+  updateTypefaceUI();
 }
 
 function setActiveTool(nextTool) {
@@ -3854,6 +4251,8 @@ imageInput.addEventListener("change", async () => {
     scanImage.src = imageSrc;
     scanImage.style.display = "block";
     placeholderText.style.display = "none";
+    typefaceState = null;
+    updateTypefaceUI();
 
     excludeRects = [];
     ocrRegion = null;
@@ -3869,11 +4268,16 @@ imageInput.addEventListener("change", async () => {
     renderAnnotations();
     setActiveTool("none");
 
-    const selectedDocLanguage = await askDocumentLanguage(ocrLangSelect.value || "eng+swe");
+    const selectedDocLanguage = await askDocumentLanguage(
+      isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value || "eng+swe"
+    );
     ocrLangSelect.value = selectedDocLanguage;
     setStatus(`Loaded source: ${currentImageName}. OCR language: ${selectedDocLanguage}`);
     setActiveStep(2);
     scheduleSave();
+    // Classify the typeface in the background; it preselects the OCR language.
+    typefaceState = { detected: "unknown", choice: "auto", baseLanguage: selectedDocLanguage, samples: [] };
+    detectTypeface();
   } catch (error) {
     setStatus(`Failed to load file: ${error.message}`);
   }
@@ -4157,8 +4561,15 @@ runOcrBtn.addEventListener("click", async () => {
   ocrProgress.value = 0;
 
   try {
+    if (typefaceDetectionPromise) {
+      setStatus(t("typeface.waiting"));
+      await typefaceDetectionPromise;
+    }
     const language = ocrLangSelect.value || "eng+swe";
     const psmMode = psmSelect.value || "4";
+    // Fraktur models must not be swapped for roman-only profiles by the
+    // sanity and quality retries below.
+    const frakturLanguage = isFrakturLanguage(language);
 
     if (autoDeskewToggle.checked) {
       const probeRect = pickDeskewProbeRect();
@@ -4250,7 +4661,7 @@ runOcrBtn.addEventListener("click", async () => {
     pendingLineModeInit = localPending;
 
     let sanity = getSanityScore(extracted, language);
-    if (extracted && sanity < 34 && language !== "eng+swe") {
+    if (extracted && sanity < 34 && language !== "eng+swe" && !frakturLanguage) {
       setStatus("Low language sanity detected. Retrying OCR with English + Swedish profile...");
       const retry = await extractWithLanguage("eng+swe");
       const retrySanity = getSanityScore(retry.extractedText, "eng+swe");
@@ -4262,7 +4673,7 @@ runOcrBtn.addEventListener("click", async () => {
       }
     }
 
-    if (OCR_QUALITY_FIRST && extracted && language.includes("swe")) {
+    if (OCR_QUALITY_FIRST && extracted && language.includes("swe") && !frakturLanguage) {
       setStatus("Quality mode: validating Swedish OCR profile...");
       const sweRetry = await extractWithLanguage("swe");
 
@@ -4359,7 +4770,9 @@ runOcrBtn.addEventListener("click", async () => {
       tips,
       preAnalysis,
       recoveryUsed,
-      qualityMode: OCR_QUALITY_FIRST,
+      qualityMode: OCR_QUALITY_FIRST && !frakturLanguage,
+      typeface: getEffectiveTypeface(),
+      script: getTypefaceScript(),
     });
 
     if (!extracted) {
@@ -4583,7 +4996,39 @@ transcriptArea.addEventListener("keyup", () => {
 });
 apiKeyInput.addEventListener("input", saveApiKey);
 modelInput.addEventListener("input", scheduleSave);
-ocrLangSelect.addEventListener("change", scheduleSave);
+ocrLangSelect.addEventListener("change", () => {
+  // A roman-language choice becomes the fallback used when the typeface is antiqua.
+  if (typefaceState && !isFrakturLanguage(ocrLangSelect.value)) {
+    typefaceState.baseLanguage = ocrLangSelect.value;
+  }
+  scheduleSave();
+});
+if (typefaceSelect) {
+  typefaceSelect.addEventListener("change", () => {
+    if (!typefaceState) {
+      typefaceState = {
+        detected: "unknown",
+        choice: "auto",
+        baseLanguage: isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value,
+        samples: [],
+      };
+    }
+    typefaceState.choice = typefaceSelect.value || "auto";
+    applyTypefaceLanguage();
+    updateTypefaceUI();
+    setOcrReport(ocrRunReport);
+    scheduleSave();
+  });
+}
+if (detectTypefaceBtn) {
+  detectTypefaceBtn.addEventListener("click", () => {
+    if (!scanImage.src) {
+      setStatus("Load an image or PDF first.");
+      return;
+    }
+    detectTypeface();
+  });
+}
 psmSelect.addEventListener("change", scheduleSave);
 autoPrepToggle.addEventListener("change", scheduleSave);
 ocrUseVisualToolsToggle.addEventListener("change", scheduleSave);

@@ -106,12 +106,26 @@
 
     <div class="step-panel" data-step-panel="3" hidden>
       <button id="runOcrBtn" type="button" class="primary">Run OCR Assist</button>
+      <div id="typefaceGroup" class="typeface-group">
+        <label class="field"><span data-i18n="typeface.label">Typsnitt</span>
+          <select id="typefaceSelect">
+            <option value="auto">Automatiskt</option>
+            <option value="fraktur" data-i18n="typeface.fraktur">Fraktur</option>
+            <option value="antiqua" data-i18n="typeface.antiqua">Antikva</option>
+            <option value="mixed" data-i18n="typeface.mixed">Blandat (fraktur och antikva)</option>
+          </select>
+        </label>
+        <span id="typefaceStatus" class="typeface-status">Inte analyserat än</span>
+        <button id="detectTypefaceBtn" type="button" class="quiet" data-i18n="typeface.detect">Analysera typsnitt</button>
+      </div>
       <div id="toolRowOcr" class="tool-row">
         <label class="field"><span data-i18n="tool.ocrLanguage">OCR-språk</span>
           <select id="ocrLangSelect">
             <option value="eng+swe" data-i18n="docLang.mixed">Engelska + svenska</option>
             <option value="swe" data-i18n="docLang.swe">Svenska</option>
             <option value="eng" data-i18n="docLang.eng">Engelska</option>
+            <option value="frk+swe" data-i18n="docLang.fraktur">Fraktur + svenska</option>
+            <option value="swe+frk" data-i18n="docLang.mixedTypeface">Svenska + fraktur (blandat)</option>
           </select>
         </label>
         <label class="field"><span data-i18n="tool.layout">Layout</span>
