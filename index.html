@@ -1,241 +1,314 @@
 <!doctype html>
-<html lang="en">
+<html lang="sv">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Newspaper Text Transcriber</title>
+  <title>Textgranskning</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="styles.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script defer src="page-xml.js"></script>
   <script defer src="app.js"></script>
 </head>
-<body>
+<body data-step="1">
   <header class="topbar">
-    <h1 id="appTitle">Newspaper Transcriber</h1>
-    <p id="workflowText">Workflow: 1) Load text image 2) Mark areas to ignore 3) Mark text areas to process in reading order.</p>
-    <div class="project-bar">
-      <label>
-        Project
+    <div class="brand">
+      <h1 id="appTitle">Textgranskning</h1>
+      <p id="workflowText" class="sr-only"></p>
+    </div>
+
+    <nav class="steps" role="tablist" aria-label="Arbetssteg" data-i18n-aria="nav.steps">
+      <button type="button" role="tab" class="step-tab" data-step-tab="1"><span class="step-no">1</span><span data-i18n="step.image">Bild</span></button>
+      <button type="button" role="tab" class="step-tab" data-step-tab="2"><span class="step-no">2</span><span data-i18n="step.areas">Områden</span></button>
+      <button type="button" role="tab" class="step-tab" data-step-tab="3"><span class="step-no">3</span><span data-i18n="step.ocr">Tolka text</span></button>
+      <button type="button" role="tab" class="step-tab" data-step-tab="4"><span class="step-no">4</span><span data-i18n="step.review">Granska</span></button>
+      <button type="button" role="tab" class="step-tab" data-step-tab="5"><span class="step-no">5</span><span data-i18n="step.export">Exportera</span></button>
+    </nav>
+
+    <div class="topbar-end">
+      <label class="project-name">
+        <span class="sr-only" data-i18n="label.projectName">Projektnamn</span>
         <input id="projectNameInput" type="text" value="Untitled Project" />
       </label>
-      <button id="newProjectBtn" type="button">New Project</button>
-      <button id="saveProjectBtn" type="button">Save Project</button>
-      <label>
-        Open
-        <select id="projectSelect">
-          <option value="">Select...</option>
-        </select>
-      </label>
-      <button id="loadProjectBtn" type="button">Load Project</button>
-      <button id="exportProjectBtn" type="button">Export Project</button>
-      <button id="importProjectBtn" type="button">Import Project</button>
-      <button id="openSetupBtn" type="button">Setup</button>
-      <button id="simpleModeToggleBtn" type="button">Simple Mode: ON</button>
-      <input id="importProjectInput" type="file" accept=".json,application/json" hidden />
+
+      <details class="menu" id="projectMenu">
+        <summary class="menu-trigger"><span data-i18n="menu.project">Projekt</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+        <div class="menu-panel">
+          <button id="saveProjectBtn" type="button">Save Project</button>
+          <button id="newProjectBtn" type="button">New Project</button>
+          <div class="menu-group">
+            <label class="menu-field">
+              <span data-i18n="label.openProject">Öppna sparat projekt</span>
+              <select id="projectSelect"><option value="">Select...</option></select>
+            </label>
+            <button id="loadProjectBtn" type="button">Load Project</button>
+          </div>
+          <hr />
+          <button id="exportProjectBtn" type="button">Export Project</button>
+          <button id="importProjectBtn" type="button">Import Project</button>
+          <input id="importProjectInput" type="file" accept=".json,application/json" hidden />
+        </div>
+      </details>
+
+      <div class="lang-switch" role="group" aria-label="Språk / Language">
+        <button type="button" id="langSvBtn" lang="sv">Svenska</button>
+        <button type="button" id="langEnBtn" lang="en">English</button>
+      </div>
+
+      <details class="menu menu-right" id="settingsMenu">
+        <summary class="menu-trigger"><span data-i18n="menu.settings">Inställningar</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+        <div class="menu-panel">
+          <button id="openSetupBtn" type="button">Setup</button>
+          <button id="openEditorSettingsBtn" type="button">Settings</button>
+          <button id="simpleModeToggleBtn" type="button">Simple Mode: ON</button>
+        </div>
+      </details>
     </div>
   </header>
 
-  <main class="workspace">
-    <section class="panel source-panel">
-      <div class="panel-header">
-        <h2 id="sourceTitle">Source (Scan)</h2>
-        <div class="controls">
-          <label class="button" for="imageInput">Load Text Image</label>
-          <input id="imageInput" type="file" accept=".jpg,.jpeg,.gif,.png,.pdf,image/*,application/pdf" />
-          <button id="zoomInBtn" type="button">+</button>
-          <button id="zoomOutBtn" type="button">-</button>
-          <button id="resetZoomBtn" type="button">Reset</button>
-          <button id="toggleSnipBtn" type="button">Snip Tool</button>
-        </div>
+  <section class="contextbar" aria-live="polite">
+    <div class="step-panel" data-step-panel="1">
+      <label class="button primary" for="imageInput" data-i18n="btn.loadTextImage">Ladda bild eller PDF</label>
+      <input id="imageInput" type="file" accept=".jpg,.jpeg,.gif,.png,.pdf,image/*,application/pdf" />
+      <div class="btn-group" role="group">
+        <button id="zoomOutBtn" type="button" class="icon-btn" data-i18n-title="btn.zoomOut" title="Zooma ut"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
+        <button id="resetZoomBtn" type="button">Reset</button>
+        <button id="zoomInBtn" type="button" class="icon-btn" data-i18n-title="btn.zoomIn" title="Zooma in"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
       </div>
-      <section id="guidePanel" class="guide-panel">
-        <strong id="guideStepTitle">Step 1 of 5</strong>
-        <span id="guideStepText">Load your newspaper image or PDF to begin.</span>
-        <div class="guide-actions">
-          <button id="guidePrevBtn" type="button">Previous</button>
-          <button id="guideNextBtn" type="button">Next</button>
-        </div>
-      </section>
+      <button id="toggleSnipBtn" type="button">Snip Tool</button>
+      <div id="toolRowEnhance" class="tool-row">
+        <label class="check"><input id="invertToggle" type="checkbox" /> <span data-i18n="tool.invert">Invertera</span></label>
+        <label class="check"><input id="grayscaleToggle" type="checkbox" /> <span data-i18n="tool.grayscale">Gråskala</span></label>
+        <label class="slider"><span data-i18n="tool.brightness">Ljusstyrka</span><input id="brightnessRange" type="range" min="50" max="200" value="100" /></label>
+        <label class="slider"><span data-i18n="tool.contrast">Kontrast</span><input id="contrastRange" type="range" min="50" max="250" value="100" /></label>
+        <label class="slider"><span data-i18n="tool.threshold">Tröskel</span><input id="thresholdRange" type="range" min="0" max="255" value="0" /></label>
+        <button id="resetEnhanceBtn" type="button" class="quiet">Reset Image Tools</button>
+      </div>
+    </div>
 
-      <section class="image-tools">
-        <div id="toolRowEnhance" class="tool-row">
-          <label><input id="invertToggle" type="checkbox" /> Invert</label>
-          <label><input id="grayscaleToggle" type="checkbox" /> Grayscale</label>
-          <label>
-            Brightness
-            <input id="brightnessRange" type="range" min="50" max="200" value="100" />
-          </label>
-          <label>
-            Contrast
-            <input id="contrastRange" type="range" min="50" max="250" value="100" />
-          </label>
-          <label>
-            Threshold
-            <input id="thresholdRange" type="range" min="0" max="255" value="0" />
-          </label>
-          <button id="resetEnhanceBtn" type="button">Reset Image Tools</button>
-        </div>
+    <div class="step-panel" data-step-panel="2" hidden>
+      <div id="toolRowMark" class="tool-row">
+        <button id="toggleExcludeBtn" type="button" class="tool-toggle tool-exclude">Ignore Area</button>
+        <button id="toggleSequenceBtn" type="button" class="tool-toggle tool-sequence">Text Order Mode</button>
+        <button id="toggleRegionBtn" type="button" class="tool-toggle tool-region">Mark Work Area</button>
+        <button id="undoExcludeBtn" type="button" class="quiet">Undo Ignore</button>
+        <details class="menu">
+          <summary class="menu-trigger quiet"><span data-i18n="menu.clear">Rensa</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+          <div class="menu-panel">
+            <button id="clearExcludeBtn" type="button">Clear Exclusions</button>
+            <button id="clearSequenceBtn" type="button">Clear Text Order</button>
+            <button id="clearRegionBtn" type="button">Clear Region</button>
+          </div>
+        </details>
+      </div>
+    </div>
 
-        <div id="toolRowMark" class="tool-row">
-          <button id="toggleExcludeBtn" type="button">Ignore Area</button>
-          <button id="undoExcludeBtn" type="button">Undo Ignore</button>
-          <button id="clearExcludeBtn" type="button">Clear Exclusions</button>
-          <button id="toggleRegionBtn" type="button">Mark Work Area</button>
-          <button id="clearRegionBtn" type="button">Clear Region</button>
-          <button id="toggleSequenceBtn" type="button">Text Order Mode</button>
-          <button id="clearSequenceBtn" type="button">Clear Text Order</button>
-        </div>
+    <div class="step-panel" data-step-panel="3" hidden>
+      <button id="runOcrBtn" type="button" class="primary">Run OCR Assist</button>
+      <button id="importPageXmlBtn" type="button" data-i18n="btn.importPageXml">Importera PAGE XML</button>
+      <input id="pageXmlInput" type="file" accept=".xml,application/xml,text/xml" hidden />
+      <div id="typefaceGroup" class="typeface-group">
+        <label class="field"><span data-i18n="typeface.label">Typsnitt</span>
+          <select id="typefaceSelect">
+            <option value="auto">Automatiskt</option>
+            <option value="blackletter" data-i18n="typeface.blackletter">Frakturstil</option>
+            <option value="antiqua" data-i18n="typeface.antiqua">Antikva</option>
+            <option value="mixed" data-i18n="typeface.mixed">Blandat (frakturstil och antikva)</option>
+          </select>
+        </label>
+        <label class="field typeface-subclass-field"><span data-i18n="typeface.subclassLabel">Stil</span>
+          <select id="typefaceSubclassSelect"></select>
+        </label>
+        <span id="typefaceStatus" class="typeface-status">Inte analyserat än</span>
+        <button id="detectTypefaceBtn" type="button" class="quiet" data-i18n="typeface.detect">Analysera typsnitt</button>
+      </div>
+      <div id="toolRowOcr" class="tool-row">
+        <label class="field"><span data-i18n="tool.ocrLanguage">OCR-språk</span>
+          <select id="ocrLangSelect">
+            <option value="eng+swe" data-i18n="docLang.mixed">Engelska + svenska</option>
+            <option value="swe" data-i18n="docLang.swe">Svenska</option>
+            <option value="eng" data-i18n="docLang.eng">Engelska</option>
+            <option value="frk+swe" data-i18n="docLang.fraktur">Fraktur + svenska</option>
+            <option value="swe+frk" data-i18n="docLang.mixedTypeface">Svenska + fraktur (blandat)</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="tool.layout">Layout</span>
+          <select id="psmSelect">
+            <option value="4" data-i18n="tool.layoutColumns">Tidningsspalter</option>
+            <option value="6" data-i18n="tool.layoutBlock">Ett textblock</option>
+            <option value="11" data-i18n="tool.layoutSparse">Gles text</option>
+          </select>
+        </label>
+        <label class="check"><input id="autoPrepToggle" type="checkbox" checked /> <span data-i18n="tool.autoPrep">Automatisk förbehandling</span></label>
+        <label class="check"><input id="ocrUseVisualToolsToggle" type="checkbox" checked /> <span data-i18n="tool.useImageTools">Använd bildjustering</span></label>
+        <label class="check"><input id="autoDeskewToggle" type="checkbox" checked /> <span data-i18n="tool.autoDeskew">Räta upp automatiskt</span></label>
+        <label class="slider"><span data-i18n="tool.deskewAngle">Vinkel</span>
+          <input id="deskewAngleRange" type="range" min="-8" max="8" step="0.1" value="0" />
+          <output id="deskewAngleLabel">0.0°</output>
+        </label>
+        <button id="autoStraightenBtn" type="button" class="quiet">Detect Straighten</button>
+      </div>
+    </div>
 
-        <div id="toolRowOcr" class="tool-row">
-          <label>
-            OCR Language
-            <select id="ocrLangSelect">
-              <option value="eng+swe">English + Swedish</option>
-              <option value="swe">Swedish</option>
-              <option value="eng">English</option>
-            </select>
-          </label>
-          <label>
-            OCR Layout Mode
-            <select id="psmSelect">
-              <option value="4">Newspaper Columns</option>
-              <option value="6">Single Text Block</option>
-              <option value="11">Sparse Text</option>
-            </select>
-          </label>
-          <label><input id="autoPrepToggle" type="checkbox" checked /> Auto OCR Prep</label>
-          <label><input id="ocrUseVisualToolsToggle" type="checkbox" checked /> OCR Uses Image Tools</label>
-          <label><input id="autoDeskewToggle" type="checkbox" checked /> Auto Straighten OCR</label>
-          <label>
-            Straighten Angle
-            <input id="deskewAngleRange" type="range" min="-8" max="8" step="0.1" value="0" />
-            <span id="deskewAngleLabel">0.0°</span>
-          </label>
-          <button id="autoStraightenBtn" type="button">Detect Straighten</button>
+    <div class="step-panel" data-step-panel="4" hidden>
+      <div class="review-progress">
+        <span id="reviewProgressText">0 av 0 rader granskade</span>
+        <progress id="reviewProgressBar" value="0" max="1"></progress>
+      </div>
+      <button id="toggleLineModeBtn" type="button">Line Mode</button>
+      <details class="menu">
+        <summary class="menu-trigger quiet"><span data-i18n="menu.more">Mer</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+        <div class="menu-panel">
+          <button id="structureAssistBtn" type="button">Structure Assist</button>
+          <button id="runAiCleanupBtn" type="button">AI Cleanup</button>
+          <hr />
+          <button id="clearBtn" type="button" class="danger">Clear</button>
         </div>
-      </section>
+      </details>
+    </div>
 
+    <div class="step-panel" data-step-panel="5" hidden>
+      <span class="panel-label" data-i18n="export.transcript">Avskrift</span>
+      <button id="downloadTxtBtn" type="button">.txt</button>
+      <button id="downloadMdBtn" type="button">.md</button>
+      <button id="downloadDocBtn" type="button">.doc</button>
+      <button id="downloadPdfBtn" type="button">.pdf</button>
+      <span class="panel-note" data-i18n="export.gtNote">Ground truth-export (PAGE XML, tesstrain) byggs i nästa steg.</span>
+    </div>
+
+    <section id="guidePanel" class="guide">
+      <strong id="guideStepTitle">Steg 1 av 5</strong>
+      <span id="guideStepText"></span>
+      <div class="guide-actions">
+        <button id="guidePrevBtn" type="button" class="quiet">Previous</button>
+        <button id="guideNextBtn" type="button">Next</button>
+      </div>
+    </section>
+  </section>
+
+  <main class="workspace">
+    <section class="pane source-pane" aria-labelledby="sourceTitle">
+      <header class="pane-header">
+        <h2 id="sourceTitle">Källa</h2>
+      </header>
       <div class="source-workspace">
         <aside class="block-sidebar">
           <section class="block-section">
-            <div class="block-sidebar-header">
-              <strong>Text Blocks</strong>
-              <span id="blockCount">0</span>
-            </div>
-            <p class="block-sidebar-help">Workflow: 1) Mark red Ignore Areas. 2) Mark green Text Order blocks for reading order. Ignore Areas are always skipped by OCR, even when overlapped.</p>
+            <div class="block-sidebar-header"><strong data-i18n="blocks.title">Läsordning</strong><span id="blockCount" class="count">0</span></div>
+            <p class="block-sidebar-help" data-i18n="blocks.help">Röda områden hoppas alltid över. Blå block läses i nummerordning.</p>
             <div id="blockList" class="block-list"></div>
           </section>
-
           <section class="block-section">
-            <div class="block-sidebar-header">
-              <strong>Ignore Blocks</strong>
-              <span id="ignoreCount">0</span>
-            </div>
+            <div class="block-sidebar-header"><strong data-i18n="blocks.ignoreTitle">Ignoreras</strong><span id="ignoreCount" class="count">0</span></div>
             <div id="ignoreList" class="block-list"></div>
           </section>
         </aside>
 
         <div class="image-frame" id="imageFrame">
-          <img id="scanImage" alt="Uploaded scanned newspaper" draggable="false" />
+          <img id="scanImage" alt="" draggable="false" />
           <div id="annotationLayer" class="annotation-layer"></div>
           <div id="readingGuide" class="reading-guide hidden">
-            <span id="readingGuideArrow" class="reading-guide-arrow">▶</span>
+            <span id="readingGuideArrow" class="reading-guide-arrow" aria-hidden="true"></span>
             <span id="readingGuideLineNo" class="reading-guide-line-no">L-</span>
             <span id="readingGuideLabel">Block</span>
           </div>
           <div id="dragRect" class="drag-rect hidden"></div>
-          <p id="placeholderText">Upload a scanned newspaper image or PDF to begin.</p>
+          <p id="placeholderText">Ladda en skannad sida eller PDF för att börja.</p>
         </div>
       </div>
     </section>
 
-    <section class="panel transcript-panel">
-      <div class="panel-header">
-        <h2 id="transcriptTitle">Transcript</h2>
-        <div class="controls">
-          <button id="runOcrBtn" type="button">Run OCR Assist</button>
-          <button id="structureAssistBtn" type="button">Structure Assist</button>
-          <button id="toggleLineModeBtn" type="button">Line Mode</button>
-          <button id="runAiCleanupBtn" type="button">AI Cleanup</button>
-          <button id="openEditorSettingsBtn" type="button">Settings</button>
-          <button id="clearBtn" type="button">Clear</button>
-          <button id="downloadTxtBtn" type="button">.txt</button>
-          <button id="downloadMdBtn" type="button">.md</button>
-          <button id="downloadDocBtn" type="button">.doc</button>
-          <button id="downloadPdfBtn" type="button">.pdf</button>
+    <section class="pane galley-pane" aria-labelledby="transcriptTitle">
+      <header class="pane-header">
+        <h2 id="transcriptTitle">Avdrag</h2>
+        <div class="typing-indicator" id="typingIndicator">
+          <span id="typingIndicatorLabel" class="typing-indicator-label">Aktuellt block</span>
+          <strong id="activeBlockIndicator">Inget</strong>
         </div>
-      </div>
+      </header>
 
-      <div class="status-row">
-        <span id="statusText">Ready.</span>
-        <progress id="ocrProgress" value="0" max="1"></progress>
-      </div>
       <details id="ocrInsights" class="ocr-insights">
-        <summary id="ocrInsightsSummary">OCR Analysis</summary>
-        <pre id="ocrInsightsText">Run OCR to see quality diagnostics.</pre>
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg><span id="ocrInsightsSummary">OCR-analys</span></summary>
+        <pre id="ocrInsightsText"></pre>
       </details>
-      <div class="typing-indicator" id="typingIndicator">
-        <span id="typingIndicatorLabel" class="typing-indicator-label">Current Block</span>
-        <strong id="activeBlockIndicator">None</strong>
-      </div>
 
       <div id="lineModePanel" class="line-mode-panel hidden">
-        <div class="line-mode-header">
-          <strong id="lineModeCount">Line 0 / 0</strong>
-          <strong id="lineBlockMap">Block: -</strong>
-          <strong id="lineTypeIndicator">Type: Normal</strong>
-          <span id="lineShortcutsText">Shortcuts: <kbd>Enter</kbd> save+next, <kbd>Alt+Down</kbd> next, <kbd>Alt+Up</kbd> previous</span>
+        <div id="textSourceNote" class="source-note" hidden>
+          <p class="source-note-line"><span data-i18n="source.label">Text från</span> <strong id="textSourceEngine"></strong> <span id="textSourceFile" class="source-note-file"></span></p>
+          <ul id="textSourceNotes" class="source-note-list"></ul>
         </div>
+        <div class="galley-head">
+          <strong id="lineModeCount">Rad 0 / 0</strong>
+          <span id="lineShortcutsText" class="shortcuts"></span>
+        </div>
+        <div class="galley-cols" aria-hidden="true">
+          <span data-i18n="galley.colLine">Rad</span>
+          <span data-i18n="galley.colText">Text</span>
+          <span data-i18n="galley.colMargin">Marginal</span>
+        </div>
+        <ol id="sourceLinesList" class="galley" aria-label="Rader"></ol>
 
-        <div class="line-mode-grid">
-          <ol id="sourceLinesList" class="source-lines"></ol>
-          <div class="line-editor">
-            <textarea id="lineEditArea" placeholder="Edit selected line..."></textarea>
-            <div class="line-editor-actions">
-              <button id="toggleHeadingBtn" type="button">Mark Heading</button>
-              <button id="toggleSubheadingBtn" type="button">Mark Subheading</button>
-              <button id="insertLineAboveBtn" type="button">Insert Above</button>
-              <button id="insertLineBtn" type="button">Insert Line</button>
-              <button id="deleteLineBtn" type="button">Delete Line</button>
-              <button id="prevLineBtn" type="button">Previous</button>
-              <button id="saveNextLineBtn" type="button">Save + Next</button>
-              <button id="nextLineBtn" type="button">Next</button>
-              <button id="syncLinesBtn" type="button">Sync to Transcript</button>
-            </div>
+        <div id="lineEditor" class="line-editor">
+          <div class="line-editor-meta">
+            <span id="lineBlockMap">Block: -</span>
+            <span id="lineTypeIndicator">Typ: Normal</span>
+            <span id="lineStatusIndicator" class="line-status-indicator"></span>
+          </div>
+          <textarea id="lineEditArea" rows="1" spellcheck="false" placeholder="Edit selected line..."></textarea>
+          <div class="line-editor-actions">
+            <button id="approveLineBtn" type="button" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg><span data-i18n="btn.approve">Godkänn rad</span></button>
+            <button id="rejectLineBtn" type="button" class="danger-outline" data-i18n="btn.reject">Underkänn</button>
+            <button id="prevLineBtn" type="button" class="quiet">Previous</button>
+            <button id="nextLineBtn" type="button" class="quiet">Next</button>
+            <details class="menu menu-up">
+              <summary class="menu-trigger quiet"><span data-i18n="menu.more">Mer</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+              <div class="menu-panel">
+                <button id="insertLineAboveBtn" type="button">Insert Above</button>
+                <button id="insertLineBtn" type="button">Insert Line</button>
+                <button id="toggleHeadingBtn" type="button">Mark Heading</button>
+                <button id="toggleSubheadingBtn" type="button">Mark Subheading</button>
+                <button id="syncLinesBtn" type="button">Sync to Transcript</button>
+                <hr />
+                <button id="deleteLineBtn" type="button" class="danger">Delete Line</button>
+              </div>
+            </details>
+            <button id="saveNextLineBtn" type="button" hidden>Save + Next</button>
           </div>
         </div>
       </div>
 
-      <textarea
-        id="transcriptArea"
-        spellcheck="false"
-        placeholder="OCR output appears here. Edit manually as needed..."
-      ></textarea>
+      <textarea id="transcriptArea" spellcheck="false" placeholder="OCR output appears here. Edit manually as needed..."></textarea>
 
       <section id="clipsSection" class="clips-section">
-        <h3 id="clipsTitle">Snipped Clips</h3>
-        <p id="clipsHelpText">Using Snip Tool inserts markdown image blocks into transcript. Previews are shown here.</p>
+        <h3 id="clipsTitle">Urklipp</h3>
+        <p id="clipsHelpText"></p>
         <div id="clipsContainer" class="clips-container"></div>
       </section>
     </section>
   </main>
 
+  <footer class="statusbar">
+    <span id="statusText" role="status">Klar.</span>
+    <progress id="ocrProgress" value="0" max="1"></progress>
+  </footer>
+
   <div id="setupModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
     <div class="modal-card">
       <h3 id="setupTitle">First-Time Setup</h3>
-      <p id="setupHelpText" class="modal-help">Choose defaults for the user interface and OCR. This does not change the newspaper's original font size.</p>
-      <label>
+      <p id="setupHelpText" class="modal-help"></p>
+      <label class="field">
         <span id="setupTextSizeLabel">Interface text size</span>
         <select id="setupTextSizeSelect">
           <option id="setupTextSizeLargeOption" value="large">Large (recommended)</option>
           <option id="setupTextSizeNormalOption" value="normal">Normal</option>
         </select>
       </label>
-      <label><input id="setupHighContrastToggle" type="checkbox" /> <span id="setupHighContrastLabel">High contrast mode</span></label>
-      <label><input id="setupSimpleModeToggle" type="checkbox" checked /> <span id="setupSimpleModeLabel">Keep Simple Mode enabled</span></label>
+      <label class="check"><input id="setupHighContrastToggle" type="checkbox" /> <span id="setupHighContrastLabel">High contrast mode</span></label>
+      <label class="check"><input id="setupSimpleModeToggle" type="checkbox" checked /> <span id="setupSimpleModeLabel">Keep Simple Mode enabled</span></label>
       <div class="modal-actions">
-        <button id="setupSaveBtn" type="button">Save Setup</button>
+        <button id="setupSaveBtn" type="button" class="primary">Save Setup</button>
       </div>
     </div>
   </div>
@@ -243,8 +316,8 @@
   <div id="docLangModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="docLangTitle">
     <div class="modal-card">
       <h3 id="docLangTitle">Document Language</h3>
-      <p id="docLangHelpText" class="modal-help">Choose OCR language for this document. You can pick a different language for each new file you load.</p>
-      <label>
+      <p id="docLangHelpText" class="modal-help"></p>
+      <label class="field">
         <span id="docLangLabel">OCR language for this document</span>
         <select id="docLangSelect">
           <option id="docLangMixedOption" value="eng+swe">Mixed (English + Swedish)</option>
@@ -253,7 +326,7 @@
         </select>
       </label>
       <div class="modal-actions">
-        <button id="docLangApplyBtn" type="button">Use Language</button>
+        <button id="docLangApplyBtn" type="button" class="primary">Use Language</button>
       </div>
     </div>
   </div>
@@ -261,25 +334,30 @@
   <div id="editorSettingsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="editorSettingsTitle">
     <div class="modal-card">
       <h3 id="editorSettingsTitle">Editor Settings</h3>
-      <p id="editorSettingsHelpText" class="modal-help">Configure AI and editor behavior for this project.</p>
-      <div class="ai-settings">
-        <label>
-          OpenAI API Key
-          <input id="apiKeyInput" type="password" placeholder="sk-... (optional)" />
-        </label>
-        <label>
-          Model
-          <input id="modelInput" type="text" value="gpt-4.1-mini" />
-        </label>
-        <label>
-          <input id="autoFollowToggle" type="checkbox" checked />
-          Auto-focus source while typing
-        </label>
-      </div>
+      <p id="editorSettingsHelpText" class="modal-help"></p>
+      <label class="field"><span data-i18n="settings.apiKey">OpenAI API-nyckel (valfri)</span>
+        <input id="apiKeyInput" type="password" placeholder="sk-..." autocomplete="off" />
+      </label>
+      <label class="field"><span data-i18n="settings.model">Modell</span>
+        <input id="modelInput" type="text" value="gpt-4.1-mini" />
+      </label>
+      <label class="check"><input id="autoFollowToggle" type="checkbox" checked /> <span data-i18n="settings.autoFollow">Följ med i källbilden medan jag skriver</span></label>
       <div class="modal-actions">
-        <button id="closeEditorSettingsBtn" type="button">Done</button>
+        <button id="closeEditorSettingsBtn" type="button" class="primary">Done</button>
       </div>
     </div>
   </div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" /></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" /></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" /></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" /></symbol>
+  </svg>
 </body>
 </html>

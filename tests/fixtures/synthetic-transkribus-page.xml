@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  SYNTHETIC TEST FIXTURE. Hand-written for TextTranscriber's PAGE XML import test.
+  It is NOT a real Transkribus export and NOT a transcription of a real document:
+  the text was made up to exercise the parser (long s, r rotunda, combining marks,
+  reading order, word-level text, alternative TextEquivs, a line without Coords).
+  The metadata imitates the shape of a Transkribus PyLaia export so the engine
+  label can be tested; no recognition was run and no accuracy is implied.
+-->
+<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2013-07-15" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://schema.primaresearch.org/PAGE/gts/pagecontent/2013-07-15 http://schema.primaresearch.org/PAGE/gts/pagecontent/2013-07-15/pagecontent.xsd">
+    <Metadata>
+        <Creator>prov=READ-COOP:name=PyLaia@TranskribusPlatform:version=0.0.0:model_id=546757:lm=none:date=01_01_2026_00:00</Creator>
+        <Created>2026-01-01T00:00:00.000+01:00</Created>
+        <LastChange>2026-01-01T00:00:00.000+01:00</LastChange>
+        <TranskribusMetadata docId="0" pageId="0" pageNr="1" status="NEW"/>
+    </Metadata>
+    <Page imageFilename="synthetic-fraktur-page.png" imageWidth="1000" imageHeight="700">
+        <ReadingOrder>
+            <OrderedGroup id="ro_1" caption="Regions reading order">
+                <RegionRefIndexed index="2" regionRef="r3"/>
+                <RegionRefIndexed index="0" regionRef="r1"/>
+                <RegionRefIndexed index="1" regionRef="r2"/>
+            </OrderedGroup>
+        </ReadingOrder>
+        <!-- Document order is r2, r1, r3 on purpose; ReadingOrder says r1, r2, r3. -->
+        <TextRegion orientation="0.0" id="r2" custom="readingOrder {index:1;}">
+            <Coords points="100,150 900,150 900,395 100,395"/>
+            <TextLine id="r2l1" custom="readingOrder {index:0;}">
+                <Coords points="110,160 890,160 890,205 110,205"/>
+                <Baseline points="110,196 890,196"/>
+                <TextEquiv>
+                    <Unicode>Sedan wåra Skepp ifrån Öſterſjön</Unicode>
+                </TextEquiv>
+            </TextLine>
+            <!-- r2l3 is written before r2l2; the custom readingOrder index puts it back. -->
+            <TextLine id="r2l3" custom="readingOrder {index:2;}">
+                <Coords points="110,280 890,280 890,325 110,325"/>
+                <Baseline points="110,316 890,316"/>
+                <TextEquiv>
+                    <Unicode>ifrån Tuͤſkland, och årets</Unicode>
+                </TextEquiv>
+            </TextLine>
+            <TextLine id="r2l2" custom="readingOrder {index:1;}">
+                <Coords points="110,220 890,220 890,265 110,265"/>
+                <Baseline points="110,256 890,256"/>
+                <TextEquiv>
+                    <Unicode>ankomne, ſågo wi at Hamnen foꝛt</Unicode>
+                </TextEquiv>
+            </TextLine>
+            <TextLine id="r2l4" custom="readingOrder {index:3;}">
+                <Coords points="110,340 890,340 890,385 110,385"/>
+                <Baseline points="110,376 890,376"/>
+                <Word id="r2l4w1">
+                    <Coords points="110,340 400,340 400,385 110,385"/>
+                    <TextEquiv><Unicode>ſkeppningen</Unicode></TextEquiv>
+                </Word>
+                <Word id="r2l4w2">
+                    <Coords points="420,340 600,340 600,385 420,385"/>
+                    <TextEquiv><Unicode>begynt.</Unicode></TextEquiv>
+                </Word>
+            </TextLine>
+        </TextRegion>
+        <TextRegion orientation="0.0" id="r1" custom="readingOrder {index:0;} structure {type:heading;}">
+            <Coords points="120,60 880,60 880,120 120,120"/>
+            <TextLine id="r1l1" custom="readingOrder {index:0;}">
+                <Coords points="140,70 860,70 860,112 140,112"/>
+                <Baseline points="140,104 860,104"/>
+                <TextEquiv>
+                    <Unicode>Underrättelſe om Hamnen.</Unicode>
+                </TextEquiv>
+            </TextLine>
+        </TextRegion>
+        <TextRegion orientation="0.0" id="r3" custom="readingOrder {index:2;}">
+            <Coords points="100,480 900,480 900,620 100,620"/>
+            <TextLine id="r3l1" custom="readingOrder {index:0;}">
+                <Coords points="110,490 890,490 890,535 110,535"/>
+                <Baseline points="110,526 890,526"/>
+                <TextEquiv index="1" conf="0.41">
+                    <Unicode>Stockholm den 8 Junii 1765.</Unicode>
+                </TextEquiv>
+                <TextEquiv index="0" conf="0.97">
+                    <Unicode>Stockholm den 3 Junii 1765.</Unicode>
+                </TextEquiv>
+            </TextLine>
+            <!-- No Coords on purpose: only a Baseline. -->
+            <TextLine id="r3l2" custom="readingOrder {index:1;}">
+                <Baseline points="110,590 600,590"/>
+                <TextEquiv>
+                    <Unicode>Med Kongl. Maj:ts Nådigſte Privilegio.</Unicode>
+                </TextEquiv>
+            </TextLine>
+        </TextRegion>
+    </Page>
+</PcGts>

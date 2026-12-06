@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PAGE XML parser test</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 1.5rem; }
+    pre { font: 14px/1.5 monospace; white-space: pre-wrap; }
+    .fail { color: #a50d26; }
+  </style>
+  <script src="../page-xml.js"></script>
+</head>
+<body>
+  <h1>PAGE XML parser test</h1>
+  <p>Serve the repository root over HTTP (e.g. <code>python -m http.server 8791</code>) and open
+    <code>/tests/page-xml.test.html</code>. The fixture under <code>tests/fixtures/</code> is synthetic:
+    hand-written text and coordinates, not a real Transkribus export.</p>
+  <pre id="out">Running…</pre>
+  <script>
+    const results = [];
+    function check(name, actual, expected) {
+      const ok = JSON.stringify(actual) === JSON.stringify(expected);
+      results.push({ name, ok, actual, expected });
+    }
+    function throwsCode(name, fn, code) {
+      try {
+        fn();
+        results.push({ name, ok: false, actual: "no error", expected: code });
+      } catch (error) {
+        results.push({ name, ok: error.code === code, actual: error.code, expected: code });
+      }
+    }
+    // Code points, so a normalised string (e.g. NFC "å" for "a" + U+030A) fails visibly.
+    const cps = (text) => Array.from(text).map((ch) => ch.codePointAt(0).toString(16));
+
+    (async () => {
+      const xml = await (await fetch("fixtures/synthetic-transkribus-page.xml")).text();
+      const page = PageXml.parse(xml);
+      const lines = page.regions.flatMap((region) => region.lines);
+
+      check("schema version", page.version, "2013-07-15");
+      check("engine label", page.engine.label, "Transkribus · SWE Fraktur v1.9.2");
+      check("model id", page.engine.modelId, "546757");
+      check("image", page.image, { filename: "synthetic-fraktur-page.png", width: 1000, height: 700 });
+      check("reading order source", page.readingOrderSource, "ReadingOrder");
+      check("region order follows ReadingOrder, not document order", page.regions.map((r) => r.id), ["r1", "r2", "r3"]);
+      check("line order follows custom readingOrder index", lines.map((l) => l.id), ["r1l1", "r2l1", "r2l2", "r2l3", "r2l4", "r3l1", "r3l2"]);
+      check("line count", page.lineCount, 7);
+      check("heading region type from custom structure", page.regions[0].type, "heading");
+
+      check("long s kept", lines[1].text, "Sedan wåra Skepp ifrån Öſterſjön");
+      check("r rotunda kept", lines[2].text, "ankomne, ſågo wi at Hamnen foꝛt");
+      check(
+        "combining marks kept as written (no NFC)",
+        cps(lines[3].text),
+        cps("ifrån Tuͤſkland, och årets")
+      );
+      check("not equal to the NFC form", lines[3].text === lines[3].text.normalize("NFC"), false);
+      check("word-level text joined", [lines[4].text, lines[4].textFrom], ["ſkeppningen begynt.", "words"]);
+      check("lowest TextEquiv index wins", [lines[5].text, lines[5].conf], ["Stockholm den 3 Junii 1765.", 0.97]);
+
+      check("line Coords kept verbatim", lines[1].coords.raw, "110,160 890,160 890,205 110,205");
+      check("line Baseline kept verbatim", lines[1].baseline.raw, "110,196 890,196");
+      check("line bbox", lines[1].bbox, { x: 110, y: 160, w: 780, h: 45 });
+      check("region bbox", page.regions[1].bbox, { x: 100, y: 150, w: 800, h: 245 });
+      check("line without Coords has no bbox but keeps its Baseline", [lines[6].bbox, lines[6].baseline.raw], [null, "110,590 600,590"]);
+      check("warnings", page.warnings, [{ code: "wordsJoined", count: 1 }, { code: "noCoords", count: 1 }]);
+
+      // PAGE 2019, no ReadingOrder, no image size, Point-free points syntax, plain Creator.
+      const v2019 = PageXml.parse(`<?xml version="1.0" encoding="UTF-8"?>
+<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15">
+  <Metadata><Creator>Some OCR engine 1.0</Creator></Metadata>
+  <Page imageFilename="a.tif">
+    <TextRegion id="b"><Coords points="0,50 10,50 10,60 0,60"/>
+      <TextLine id="b1"><Coords points="0,50 10,50 10,60 0,60"/><TextEquiv><Unicode> leading and trailing spaces </Unicode></TextEquiv></TextLine>
+    </TextRegion>
+    <TextRegion id="a"><Coords points="0,0 10,0 10,10 0,10"/>
+      <TextLine id="a1"><Coords points="0,0 10,0 10,10 0,10"/><TextEquiv><Unicode></Unicode></TextEquiv></TextLine>
+    </TextRegion>
+  </Page>
+</PcGts>`);
+      check("2019: version", v2019.version, "2019-07-15");
+      check("2019: engine label from Creator", v2019.engine.label, "Some OCR engine 1.0");
+      check("2019: document order without ReadingOrder", v2019.regions.map((r) => r.id), ["b", "a"]);
+      check("2019: no image size", [v2019.image.width, v2019.image.height], [null, null]);
+      check("2019: whitespace inside Unicode is not trimmed", v2019.regions[0].lines[0].text, " leading and trailing spaces ");
+      check("2019: empty line counted", v2019.warnings, [{ code: "emptyLines", count: 1 }]);
+
+      // PAGE 2010 used <Point x y/> children instead of a points attribute.
+      const v2010 = PageXml.parse(`<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2010-03-19"><Page imageWidth="20" imageHeight="20">
+        <TextRegion id="r"><Coords><Point x="1" y="2"/><Point x="11" y="2"/><Point x="11" y="7"/></Coords>
+          <TextLine id="l"><Coords><Point x="1" y="2"/><Point x="11" y="7"/></Coords><TextEquiv><Unicode>x</Unicode></TextEquiv></TextLine></TextRegion></Page></PcGts>`);
+      check("2010: Point children", [v2010.regions[0].lines[0].coords.raw, v2010.regions[0].lines[0].bbox], ["1,2 11,7", { x: 1, y: 2, w: 10, h: 5 }]);
+
+      throwsCode("malformed XML", () => PageXml.parse("<PcGts><Page>"), "xml");
+      throwsCode("XML that is not PAGE", () => PageXml.parse("<alto><Layout/></alto>"), "notPage");
+
+      const failed = results.filter((r) => !r.ok);
+      document.getElementById("out").innerHTML = results
+        .map((r) => {
+          const line = `${r.ok ? "PASS" : "FAIL"}  ${r.name}` + (r.ok ? "" : `\n      expected ${JSON.stringify(r.expected)}\n      actual   ${JSON.stringify(r.actual)}`);
+          return r.ok ? line.replace(/</g, "&lt;") : `<span class="fail">${line.replace(/</g, "&lt;")}</span>`;
+        })
+        .join("\n") + `\n\n${results.length - failed.length} / ${results.length} passed`;
+      document.title = failed.length ? `FAIL (${failed.length})` : `PASS (${results.length})`;
+    })().catch((error) => {
+      document.getElementById("out").textContent = `ERROR ${error.stack || error}`;
+      document.title = "ERROR";
+    });
+  </script>
+</body>
+</html>

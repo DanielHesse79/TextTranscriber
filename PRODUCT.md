@@ -45,7 +45,13 @@ Existing:
 Required going forward:
 - **UI language: Swedish and English**, switchable; Swedish as default.
 - **Ground truth export, format-agnostic** at the core, with **Tesseract/tesstrain** (line image + `.gt.txt`) and **PAGE XML** as the first targets.
+- **Combine the engines:** searchable PDFs get GLM-OCR's text placed using Tesseract's word positions. Palmemordet already implements this in `tools/wpu-ocr/src/bin/wpu-merge.rs` (DP alignment of Tesseract TSV word boxes with GLM-OCR words; similar words become anchors, words between anchors are distributed in order, unplaceable GLM words go invisibly at the page bottom so they stay searchable). The same alignment can propose each line's text (GLM-OCR text in Tesseract's line box) for a human to verify.
 - Measuring OCR output (e.g. GLM-OCR) against verified ground truth.
+
+OCR engines with proven results on Swedish text (from the sibling project `Palmemordet`, `docs/ocr-modelljamforelse.md`):
+- **GLM-OCR** (Zhipu AI, 0.9B), run locally through Ollama as `glm-ocr:latest`; lowest character error rate of the engines tested there, about 1 s per page on an RTX 5070 Ti.
+- **Tesseract 5.4 with `swe.traineddata`** (tessdata); fast CPU baseline.
+- Lesson that motivates this tool: proofread reference text that normalises spelling, strikes pre-printed text or fills in masked text is not verbatim, so every engine scores too high an error rate against it. Against the first page reviewed verbatim, all engines had 0.1–1.3 % character errors. Ground truth here must be verbatim (diplomatic).
 
 Open decisions:
 - Product name.

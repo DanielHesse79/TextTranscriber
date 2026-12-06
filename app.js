@@ -42,6 +42,10 @@ const thresholdRange = document.getElementById("thresholdRange");
 const resetEnhanceBtn = document.getElementById("resetEnhanceBtn");
 const ocrLangSelect = document.getElementById("ocrLangSelect");
 const psmSelect = document.getElementById("psmSelect");
+const typefaceSelect = document.getElementById("typefaceSelect");
+const typefaceStatus = document.getElementById("typefaceStatus");
+const typefaceSubclassSelect = document.getElementById("typefaceSubclassSelect");
+const detectTypefaceBtn = document.getElementById("detectTypefaceBtn");
 const autoPrepToggle = document.getElementById("autoPrepToggle");
 const ocrUseVisualToolsToggle = document.getElementById("ocrUseVisualToolsToggle");
 const autoDeskewToggle = document.getElementById("autoDeskewToggle");
@@ -143,6 +147,22 @@ const lineShortcutsText = document.getElementById("lineShortcutsText");
 const clipsTitle = document.getElementById("clipsTitle");
 const clipsHelpText = document.getElementById("clipsHelpText");
 const setupHelpText = document.getElementById("setupHelpText");
+const stepTabs = Array.from(document.querySelectorAll("[data-step-tab]"));
+const stepPanels = Array.from(document.querySelectorAll("[data-step-panel]"));
+const approveLineBtn = document.getElementById("approveLineBtn");
+const rejectLineBtn = document.getElementById("rejectLineBtn");
+const reviewProgressText = document.getElementById("reviewProgressText");
+const reviewProgressBar = document.getElementById("reviewProgressBar");
+const langSvBtn = document.getElementById("langSvBtn");
+const langEnBtn = document.getElementById("langEnBtn");
+const lineEditorEl = document.getElementById("lineEditor");
+const lineStatusIndicator = document.getElementById("lineStatusIndicator");
+const importPageXmlBtn = document.getElementById("importPageXmlBtn");
+const pageXmlInput = document.getElementById("pageXmlInput");
+const textSourceNote = document.getElementById("textSourceNote");
+const textSourceEngine = document.getElementById("textSourceEngine");
+const textSourceFile = document.getElementById("textSourceFile");
+const textSourceNotes = document.getElementById("textSourceNotes");
 
 let currentImageUrl = "";
 let currentImageName = "";
@@ -167,114 +187,590 @@ let sourceLines = [];
 let editedLines = [];
 let lineKinds = [];
 let lineBlockRefs = [];
+// Review state per line: "todo" (not reviewed), "ok" (approved), "rejected".
+let lineStatus = [];
+// Per-line geometry from an imported PAGE XML file (null where unknown):
+// { id, regionId, coords, baseline, bbox }. coords/baseline are the PAGE points
+// strings verbatim (PAGE image space); bbox is in the loaded image's pixels.
+let lineGeometry = [];
+// Where the line text came from, e.g. { kind: "page-xml", engine: "Transkribus · ..." }.
+let textSource = null;
+let lastApprovedIndex = -1;
+let activeStep = 1;
 let currentLineIndex = 0;
 let currentFocusLineIndex = null;
 let pendingLineModeInit = null;
 let simpleMode = true;
 let guidedStep = 1;
 let ocrRunReport = null;
+// Typeface class of the scan (Fraktur, antiqua or mixed), see detectTypeface().
+let typefaceState = null;
+let typefaceDetectionPromise = null;
 let uiProfile = {
   configured: false,
   textSize: "large",
   highContrast: false,
   simpleMode: true,
+  language: "sv",
 };
 
 const translations = {
   en: {
-    "app.title": "Newspaper Transcriber",
-    "app.workflow":
-      "Workflow: 1) Load text image 2) Mark areas to ignore 3) Mark text areas to process in reading order.",
-    "panel.source": "Source (Scan)",
-    "panel.transcript": "Transcript",
-    "btn.newProject": "New Project",
-    "btn.saveProject": "Save Project",
-    "btn.loadProject": "Load Project",
-    "btn.exportProject": "Export Project",
-    "btn.importProject": "Import Project",
-    "btn.setup": "Setup",
-    "btn.settings": "Settings",
-    "btn.loadTextImage": "Load Text Image",
-    "btn.resetZoom": "Reset",
-    "btn.snipTool": "Snip Tool",
-    "btn.ignoreArea": "Ignore Area",
-    "btn.undoIgnore": "Undo Ignore",
-    "btn.clearExclusions": "Clear Exclusions",
-    "btn.markWorkArea": "Mark Work Area",
-    "btn.clearRegion": "Clear Region",
-    "btn.textOrderMode": "Text Order Mode",
-    "btn.clearTextOrder": "Clear Text Order",
-    "btn.resetImageTools": "Reset Image Tools",
-    "btn.detectStraighten": "Detect Straighten",
-    "btn.runOcrAssist": "Run OCR Assist",
-    "btn.structureAssist": "Structure Assist",
-    "btn.lineMode": "Line Mode",
-    "btn.exitLineMode": "Exit Line Mode",
-    "btn.aiCleanup": "AI Cleanup",
-    "btn.clear": "Clear",
-    "btn.markHeading": "Mark Heading",
-    "btn.markSubheading": "Mark Subheading",
-    "btn.insertAbove": "Insert Above",
-    "btn.insertLine": "Insert Line",
-    "btn.deleteLine": "Delete Line",
-    "btn.markNormal": "Mark Normal",
+    "app.title": "Text Review",
+    "app.workflow": "Load an image, mark areas, read the text with OCR, review line by line, export.",
+    "nav.steps": "Work steps",
+    "step.image": "Image",
+    "step.areas": "Areas",
+    "step.ocr": "Read text",
+    "step.review": "Review",
+    "step.export": "Export",
+    "menu.project": "Project",
+    "menu.settings": "Settings",
+    "menu.clear": "Clear",
+    "menu.more": "More",
+    "panel.source": "Source",
+    "panel.transcript": "Galley",
+    "btn.newProject": "New project",
+    "btn.saveProject": "Save project",
+    "btn.loadProject": "Open project",
+    "btn.exportProject": "Export project (.json)",
+    "btn.importProject": "Import project (.json)",
+    "btn.setup": "Display and accessibility",
+    "btn.settings": "AI and editing",
+    "btn.loadTextImage": "Load image or PDF",
+    "btn.resetZoom": "100 %",
+    "btn.zoomIn": "Zoom in",
+    "btn.zoomOut": "Zoom out",
+    "btn.snipTool": "Snip",
+    "btn.snipOn": "Snip: on",
+    "btn.ignoreArea": "Ignore area",
+    "btn.ignoreOn": "Ignore area: on",
+    "btn.undoIgnore": "Undo ignore",
+    "btn.clearExclusions": "Clear ignored areas",
+    "btn.markWorkArea": "Work area",
+    "btn.workAreaOn": "Work area: on",
+    "btn.clearRegion": "Clear work area",
+    "btn.textOrderMode": "Reading order",
+    "btn.textOrderOn": "Reading order: on",
+    "btn.clearTextOrder": "Clear reading order",
+    "btn.resetImageTools": "Reset adjustments",
+    "btn.detectStraighten": "Detect angle",
+    "btn.runOcrAssist": "Read text (OCR)",
+    "btn.importPageXml": "Import PAGE XML",
+    "source.label": "Text from",
+    "source.unknownEngine": "unknown engine (PAGE XML)",
+    "pagexml.needImage": "Load the page image first, then import its PAGE XML.",
+    "pagexml.failed": "Could not read the PAGE XML file: {reason}",
+    "pagexml.err.xml": "the file is not well-formed XML.",
+    "pagexml.err.notPage": "it has no PAGE Page element.",
+    "pagexml.noLines": "The PAGE XML file contains no text lines.",
+    "pagexml.done": "Imported {lines} lines in {blocks} blocks from {engine}.",
+    "pagexml.note.size": "The PAGE file describes a {pw} × {ph} px image; the loaded image is {iw} × {ih} px. Line positions were scaled to fit.",
+    "pagexml.note.aspect": "The proportions differ as well, so line positions may be off. Check that this is the right image.",
+    "pagexml.note.noSize": "The PAGE file gives no image size; line positions are used as they are.",
+    "pagexml.note.filename": "The PAGE file belongs to the image {expected}; the loaded image is {loaded}.",
+    "pagexml.note.wordsJoined": "{count} lines had text only at word level; the words were joined with single spaces.",
+    "pagexml.note.emptyLines": "{count} lines have no text.",
+    "pagexml.note.noCoords": "{count} lines have no coordinates; the reading band shows their block instead.",
+    "pagexml.note.wordsJoined.one": "1 line had text only at word level; the words were joined with single spaces.",
+    "pagexml.note.emptyLines.one": "1 line has no text.",
+    "pagexml.note.noCoords.one": "1 line has no coordinates; the reading band shows its block instead.",
+    "confirm.importPageXml": "Replace the current lines and text order blocks with the lines from the PAGE XML file? Review marks on the current lines will be lost.",
+    "btn.structureAssist": "Find headings",
+    "btn.lineMode": "Line view",
+    "btn.exitLineMode": "Show full text",
+    "btn.aiCleanup": "AI cleanup",
+    "btn.clear": "Clear text",
+    "btn.approve": "Approve line",
+    "btn.reject": "Reject",
+    "btn.unreject": "Undo reject",
+    "btn.markHeading": "Mark as heading",
+    "btn.markSubheading": "Mark as subheading",
+    "btn.insertAbove": "Insert line above",
+    "btn.insertLine": "Insert line below",
+    "btn.deleteLine": "Delete line",
+    "btn.markNormal": "Mark as body text",
     "btn.previous": "Previous",
     "btn.next": "Next",
     "btn.done": "Done",
-    "btn.saveNext": "Save + Next",
-    "btn.syncTranscript": "Sync to Transcript",
-    "btn.saveSetup": "Save Setup",
-    "btn.useLanguage": "Use Language",
-    "label.currentBlock": "Current Block",
+    "btn.saveNext": "Save + next",
+    "btn.syncTranscript": "Sync to full text",
+    "btn.saveSetup": "Save",
+    "btn.useLanguage": "Use language",
+    "btn.moveUp": "Move up",
+    "btn.moveDown": "Move down",
+    "btn.deleteBlock": "Delete block",
+    "btn.deleteIgnore": "Delete ignored area",
+    "label.projectName": "Project name",
+    "label.untitled": "Untitled project",
+    "label.openProject": "Open saved project",
+    "label.selectProject": "Select…",
+    "label.currentBlock": "Current block",
     "label.none": "None",
-    "label.markedTextArea": "Marked Text Area",
-    "label.ocrAnalysis": "OCR Analysis",
-    "label.ocrInsightsEmpty": "Run OCR to see quality diagnostics.",
-    "label.blockNone": "No blocks yet.",
-    "label.ignoreNone": "No ignore blocks.",
-    "label.blockMapEmpty": "Block: -",
-    "label.simpleMode": "Simple Mode: {state}",
-    "label.simpleOn": "ON",
-    "label.simpleOff": "OFF",
+    "label.markedTextArea": "Work area",
+    "label.textArea": "Work area",
+    "label.focus": "Focus",
+    "label.ocrAnalysis": "OCR analysis",
+    "label.ocrInsightsEmpty": "Read text with OCR to see quality diagnostics.",
+    "label.blockNone": "No blocks yet. Use Reading order in step 2.",
+    "label.ignoreNone": "Nothing ignored.",
+    "label.blockMapEmpty": "No block",
+    "label.blockMap": "Block {block} / {blocks} · row {row} / {rows}",
+    "label.blockMapShort": "Block {block} / {blocks}",
+    "label.blockN": "Block {n}",
+    "label.ignoreN": "Area {n}",
+    "label.lineN": "Line {n}",
+    "galley.colLine": "Line",
+    "galley.colText": "Text",
+    "galley.colMargin": "Margin",
+    "label.blockShort": "Block {block} / {blocks}",
+    "label.lineOf": "Line {n} / {total}",
+    "label.reviewProgress": "{done} of {total} lines approved",
+    "label.simpleMode": "Simple mode: {state}",
+    "label.simpleOn": "on",
+    "label.simpleOff": "off",
     "label.stepOf": "Step {step} of 5",
     "label.typePrefix": "Type: {type}",
+    "label.editedLines": "{count} corrected line(s)",
+    "status.todo": "Not reviewed",
+    "status.ok": "Approved",
+    "status.rejected": "Rejected",
     "kind.heading": "Heading",
     "kind.subheading": "Subheading",
-    "kind.normal": "Normal",
-    "guide.step1": "Load your newspaper image or PDF to begin.",
-    "guide.step2": "Mark red Ignore Areas over ads/notes/noise.",
-    "guide.step3": "Mark green Text Order blocks in reading order.",
-    "guide.step4": "Run OCR Assist to extract text from marked blocks.",
-    "guide.step5": "Review and edit in Line Mode. Save your project.",
-    "placeholder.source": "Upload a scanned newspaper image or PDF to begin.",
-    "placeholder.transcript": "OCR output appears here. Edit manually as needed...",
-    "placeholder.lineEditor": "Edit selected line...",
-    "setup.title": "First-Time Setup",
-    "setup.help":
-      "Choose defaults for the user interface and OCR. This does not change the newspaper's original font size.",
+    "kind.normal": "Body text",
+    "blocks.title": "Reading order",
+    "blocks.help": "Red areas are always skipped. Blue blocks are read in number order.",
+    "blocks.ignoreTitle": "Ignored",
+    "tool.invert": "Invert",
+    "tool.grayscale": "Grayscale",
+    "tool.brightness": "Brightness",
+    "tool.contrast": "Contrast",
+    "tool.threshold": "Threshold",
+    "tool.ocrLanguage": "OCR language",
+    "tool.layout": "Layout",
+    "tool.layoutColumns": "Newspaper columns",
+    "tool.layoutBlock": "Single text block",
+    "tool.layoutSparse": "Sparse text",
+    "tool.autoPrep": "Automatic preprocessing",
+    "tool.useImageTools": "Use image adjustments",
+    "tool.autoDeskew": "Straighten automatically",
+    "tool.deskewAngle": "Angle",
+    "export.transcript": "Transcript",
+    "export.gtNote": "Ground truth (PAGE XML, tesstrain) and searchable PDF with GLM-OCR text come in the next step.",
+    "settings.apiKey": "OpenAI API key (optional)",
+    "settings.model": "Model",
+    "settings.autoFollow": "Follow along in the source image while I type",
+    "confirm.newProject": "Start a new project and clear the current workspace?",
+    "confirm.deleteLine": "Delete this line? This cannot be undone.",
+    "confirm.clear": "Clear all text and clips from the workspace? This cannot be undone.",
+    "galley.empty": "No text yet. Read the text with OCR in step 3.",
+    "guide.step1": "Load a scanned page or PDF to begin.",
+    "guide.step2": "Mark red Ignore areas over ads and noise, then blue Reading order blocks in the order the text is read.",
+    "guide.step3": "Read the text with OCR. It can take a minute.",
+    "guide.step4": "Check each line against the scan. Press Enter to approve.",
+    "guide.step5": "Export the text when the lines are reviewed.",
+    "placeholder.source": "Load a scanned page or PDF to begin.",
+    "placeholder.transcript": "The full text appears here after OCR. You can also type or paste text.",
+    "placeholder.lineEditor": "Type the line exactly as printed…",
+    "setup.title": "Display and accessibility",
+    "setup.help": "Choose how the interface looks. This does not change the scanned page.",
     "setup.language": "Document language",
     "setup.textSize": "Interface text size",
-    "setup.highContrast": "High contrast mode",
-    "setup.simpleMode": "Keep Simple Mode enabled",
+    "setup.highContrast": "High contrast",
+    "setup.simpleMode": "Simple mode (fewer tools visible)",
     "setup.sizeLarge": "Large (recommended)",
     "setup.sizeNormal": "Normal",
-    "docLang.title": "Document Language",
-    "docLang.help":
-      "Choose OCR language for this document. You can pick a different language for each new file you load.",
-    "docLang.label": "OCR language for this document",
-    "docLang.mixed": "Mixed (English + Swedish)",
+    "docLang.title": "Language of this document",
+    "docLang.help": "Choose the OCR language for this document. You can choose again for every new file.",
+    "docLang.label": "OCR language",
+    "docLang.mixed": "English + Swedish",
     "docLang.swe": "Swedish",
     "docLang.eng": "English",
-    "editorSettings.title": "Editor Settings",
-    "editorSettings.help": "Configure AI and editor behavior for this project.",
-    "clips.title": "Snipped Clips",
-    "clips.help": "Using Snip Tool inserts markdown image blocks into transcript. Previews are shown here.",
+    "docLang.fraktur": "Fraktur + Swedish",
+    "docLang.mixedTypeface": "Swedish + Fraktur (mixed)",
+    "typeface.label": "Typeface",
+    "typeface.auto": "Automatic",
+    "typeface.autoWith": "Automatic: {typeface}",
+    "typeface.blackletter": "Fraktur style (blackletter)",
+    "typeface.antiqua": "Antiqua (roman)",
+    "typeface.mixed": "Mixed (Fraktur style and antiqua)",
+    "typeface.unknown": "Not determined",
+    "typeface.short.blackletter": "Fraktur style",
+    "typeface.short.antiqua": "Antiqua",
+    "typeface.short.mixed": "Mixed",
+    "typeface.subclassLabel": "Style",
+    "typeface.subclassNone": "Not specified",
+    "typeface.sub.fraktur": "Fraktur",
+    "typeface.sub.schwabacher": "Schwabacher",
+    "typeface.sub.textura": "Textura",
+    "typeface.sub.rotunda": "Rotunda",
+    "typeface.sub.renaissance": "Renaissance antiqua (Garamond, Caslon)",
+    "typeface.sub.transitional": "Transitional antiqua (Baskerville)",
+    "typeface.sub.didone": "Didone (Bodoni, Didot, Walbaum)",
+    "typeface.sub.egyptienne": "Egyptienne (slab serif)",
+    "typeface.sub.grotesk": "Grotesque (sans serif)",
+    "typeface.sub.script": "Printed script",
+    "typeface.reportSubclass": "Style, chosen by hand: {name}",
+    "typeface.detect": "Detect typeface",
+    "typeface.detecting": "Detecting typeface…",
+    "typeface.waiting": "Waiting for the typeface detection to finish…",
+    "typeface.notAnalysed": "Not analysed yet",
+    "typeface.detected.blackletter": "Fraktur style detected",
+    "typeface.detected.antiqua": "Antiqua detected",
+    "typeface.detected.mixed": "Mixed: Fraktur style and antiqua detected",
+    "typeface.detected.unknown": "Typeface could not be determined",
+    "typeface.manual": "Chosen by hand · detected: {typeface}",
+    "typeface.blockCount": "{blackletter} of {total} blocks in Fraktur style",
+    "typeface.failed": "Typeface detection failed: {message}",
+    "typeface.report": "Typeface: {typeface} ({source})",
+    "typeface.sourceAuto": "detected automatically",
+    "typeface.sourceManual": "chosen by hand",
+    "typeface.reportSample": "{label}: {typeface} · confidence roman {roman} / Fraktur {fraktur} · ſ {longS}",
+    "typeface.sampleBand": "Page band {n}",
+    "typeface.sampleBlock": "Block {n}",
+    "typeface.samplePage": "Page",
+    "editorSettings.title": "AI and editing",
+    "editorSettings.help": "The API key is stored only on this computer and is never included in exported projects.",
+    "clips.title": "Clips",
+    "clips.help": "The Snip tool inserts image clips into the full text. Previews appear here.",
     "shortcuts.lineMode":
-      "Shortcuts: <kbd>Enter</kbd> save+next, <kbd>Shift+Enter</kbd> insert line below, <kbd>Alt+Shift+Enter</kbd> insert line above, <kbd>Alt+Down</kbd> next, <kbd>Alt+Up</kbd> previous",
+      "<kbd>Enter</kbd> approve and next · <kbd>Alt</kbd>+<kbd>↓</kbd> next · <kbd>Alt</kbd>+<kbd>↑</kbd> previous · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line",
+  },
+  sv: {
+    "app.title": "Textgranskning",
+    "app.workflow": "Ladda en bild, markera områden, tolka texten med OCR, granska rad för rad, exportera.",
+    "nav.steps": "Arbetssteg",
+    "step.image": "Bild",
+    "step.areas": "Områden",
+    "step.ocr": "Tolka text",
+    "step.review": "Granska",
+    "step.export": "Exportera",
+    "menu.project": "Projekt",
+    "menu.settings": "Inställningar",
+    "menu.clear": "Rensa",
+    "menu.more": "Mer",
+    "panel.source": "Källa",
+    "panel.transcript": "Avdrag",
+    "btn.newProject": "Nytt projekt",
+    "btn.saveProject": "Spara projekt",
+    "btn.loadProject": "Öppna projekt",
+    "btn.exportProject": "Exportera projekt (.json)",
+    "btn.importProject": "Importera projekt (.json)",
+    "btn.setup": "Visning och tillgänglighet",
+    "btn.settings": "AI och redigering",
+    "btn.loadTextImage": "Ladda bild eller PDF",
+    "btn.resetZoom": "100 %",
+    "btn.zoomIn": "Zooma in",
+    "btn.zoomOut": "Zooma ut",
+    "btn.snipTool": "Klipp ut",
+    "btn.snipOn": "Klipp ut: på",
+    "btn.ignoreArea": "Ignorera område",
+    "btn.ignoreOn": "Ignorera område: på",
+    "btn.undoIgnore": "Ångra ignorering",
+    "btn.clearExclusions": "Rensa ignorerade områden",
+    "btn.markWorkArea": "Arbetsyta",
+    "btn.workAreaOn": "Arbetsyta: på",
+    "btn.clearRegion": "Rensa arbetsyta",
+    "btn.textOrderMode": "Läsordning",
+    "btn.textOrderOn": "Läsordning: på",
+    "btn.clearTextOrder": "Rensa läsordning",
+    "btn.resetImageTools": "Återställ justeringar",
+    "btn.detectStraighten": "Hitta vinkel",
+    "btn.runOcrAssist": "Tolka text (OCR)",
+    "btn.importPageXml": "Importera PAGE XML",
+    "source.label": "Text från",
+    "source.unknownEngine": "okänd motor (PAGE XML)",
+    "pagexml.needImage": "Ladda sidans bild först och importera sedan dess PAGE XML.",
+    "pagexml.failed": "Kunde inte läsa PAGE XML-filen: {reason}",
+    "pagexml.err.xml": "filen är inte giltig XML.",
+    "pagexml.err.notPage": "den saknar PAGE-elementet Page.",
+    "pagexml.noLines": "PAGE XML-filen innehåller inga textrader.",
+    "pagexml.done": "Importerade {lines} rader i {blocks} block från {engine}.",
+    "pagexml.note.size": "PAGE-filen beskriver en bild på {pw} × {ph} px; inladdad bild är {iw} × {ih} px. Radernas lägen har skalats om.",
+    "pagexml.note.aspect": "Proportionerna skiljer sig också, så radernas lägen kan hamna fel. Kontrollera att det är rätt bild.",
+    "pagexml.note.noSize": "PAGE-filen anger ingen bildstorlek; radernas lägen används som de är.",
+    "pagexml.note.filename": "PAGE-filen hör till bilden {expected}; inladdad bild är {loaded}.",
+    "pagexml.note.wordsJoined": "{count} rader hade text bara på ordnivå; orden fogades ihop med ett mellanslag.",
+    "pagexml.note.emptyLines": "{count} rader saknar text.",
+    "pagexml.note.noCoords": "{count} rader saknar koordinater; läsbandet visar deras block i stället.",
+    "pagexml.note.wordsJoined.one": "1 rad hade text bara på ordnivå; orden fogades ihop med ett mellanslag.",
+    "pagexml.note.emptyLines.one": "1 rad saknar text.",
+    "pagexml.note.noCoords.one": "1 rad saknar koordinater; läsbandet visar dess block i stället.",
+    "confirm.importPageXml": "Ersätta nuvarande rader och textordningsblock med raderna från PAGE XML-filen? Granskningsmarkeringar på nuvarande rader går förlorade.",
+    "btn.structureAssist": "Hitta rubriker",
+    "btn.lineMode": "Radvy",
+    "btn.exitLineMode": "Visa hela texten",
+    "btn.aiCleanup": "AI-städning",
+    "btn.clear": "Rensa text",
+    "btn.approve": "Godkänn rad",
+    "btn.reject": "Underkänn",
+    "btn.unreject": "Ångra underkänd",
+    "btn.markHeading": "Markera som rubrik",
+    "btn.markSubheading": "Markera som underrubrik",
+    "btn.insertAbove": "Infoga rad ovanför",
+    "btn.insertLine": "Infoga rad nedanför",
+    "btn.deleteLine": "Ta bort rad",
+    "btn.markNormal": "Markera som brödtext",
+    "btn.previous": "Föregående",
+    "btn.next": "Nästa",
+    "btn.done": "Klar",
+    "btn.saveNext": "Spara + nästa",
+    "btn.syncTranscript": "Synka till hela texten",
+    "btn.saveSetup": "Spara",
+    "btn.useLanguage": "Använd språk",
+    "btn.moveUp": "Flytta upp",
+    "btn.moveDown": "Flytta ned",
+    "btn.deleteBlock": "Ta bort block",
+    "btn.deleteIgnore": "Ta bort ignorerat område",
+    "label.projectName": "Projektnamn",
+    "label.untitled": "Namnlöst projekt",
+    "label.openProject": "Öppna sparat projekt",
+    "label.selectProject": "Välj…",
+    "label.currentBlock": "Aktuellt block",
+    "label.none": "Inget",
+    "label.markedTextArea": "Arbetsyta",
+    "label.textArea": "Arbetsyta",
+    "label.focus": "Fokus",
+    "label.ocrAnalysis": "OCR-analys",
+    "label.ocrInsightsEmpty": "Tolka texten med OCR för att se kvalitetsanalys.",
+    "label.blockNone": "Inga block än. Använd Läsordning i steg 2.",
+    "label.ignoreNone": "Inget ignoreras.",
+    "label.blockMapEmpty": "Inget block",
+    "label.blockMap": "Block {block} / {blocks} · rad {row} / {rows}",
+    "label.blockMapShort": "Block {block} / {blocks}",
+    "label.blockN": "Block {n}",
+    "label.ignoreN": "Område {n}",
+    "label.lineN": "Rad {n}",
+    "galley.colLine": "Rad",
+    "galley.colText": "Text",
+    "galley.colMargin": "Marginal",
+    "label.blockShort": "Block {block} / {blocks}",
+    "label.lineOf": "Rad {n} / {total}",
+    "label.reviewProgress": "{done} av {total} rader godkända",
+    "label.simpleMode": "Enkelt läge: {state}",
+    "label.simpleOn": "på",
+    "label.simpleOff": "av",
+    "label.stepOf": "Steg {step} av 5",
+    "label.typePrefix": "Typ: {type}",
+    "label.editedLines": "{count} rättade rader",
+    "status.todo": "Ej granskad",
+    "status.ok": "Godkänd",
+    "status.rejected": "Underkänd",
+    "kind.heading": "Rubrik",
+    "kind.subheading": "Underrubrik",
+    "kind.normal": "Brödtext",
+    "blocks.title": "Läsordning",
+    "blocks.help": "Röda områden hoppas alltid över. Blå block läses i nummerordning.",
+    "blocks.ignoreTitle": "Ignoreras",
+    "tool.invert": "Invertera",
+    "tool.grayscale": "Gråskala",
+    "tool.brightness": "Ljusstyrka",
+    "tool.contrast": "Kontrast",
+    "tool.threshold": "Tröskel",
+    "tool.ocrLanguage": "OCR-språk",
+    "tool.layout": "Layout",
+    "tool.layoutColumns": "Tidningsspalter",
+    "tool.layoutBlock": "Ett textblock",
+    "tool.layoutSparse": "Gles text",
+    "tool.autoPrep": "Automatisk förbehandling",
+    "tool.useImageTools": "Använd bildjusteringar",
+    "tool.autoDeskew": "Räta upp automatiskt",
+    "tool.deskewAngle": "Vinkel",
+    "export.transcript": "Avskrift",
+    "export.gtNote": "Ground truth (PAGE XML, tesstrain) och sökbar PDF med GLM-OCR-text byggs i nästa steg.",
+    "settings.apiKey": "OpenAI API-nyckel (valfri)",
+    "settings.model": "Modell",
+    "settings.autoFollow": "Följ med i källbilden medan jag skriver",
+    "confirm.newProject": "Starta ett nytt projekt och rensa nuvarande arbetsyta?",
+    "confirm.deleteLine": "Ta bort den här raden? Det går inte att ångra.",
+    "confirm.clear": "Rensa all text och alla urklipp från arbetsytan? Det går inte att ångra.",
+    "galley.empty": "Ingen text än. Tolka texten med OCR i steg 3.",
+    "guide.step1": "Ladda en skannad sida eller PDF för att börja.",
+    "guide.step2": "Markera röda ignoreringsområden över annonser och brus, sedan blå block i den ordning texten läses.",
+    "guide.step3": "Tolka texten med OCR. Det kan ta en stund.",
+    "guide.step4": "Jämför varje rad med bilden. Tryck Enter för att godkänna.",
+    "guide.step5": "Exportera texten när raderna är granskade.",
+    "placeholder.source": "Ladda en skannad sida eller PDF för att börja.",
+    "placeholder.transcript": "Hela texten visas här efter OCR. Du kan också skriva eller klistra in text.",
+    "placeholder.lineEditor": "Skriv raden exakt som den står i trycket…",
+    "setup.title": "Visning och tillgänglighet",
+    "setup.help": "Välj hur gränssnittet ska se ut. Det ändrar inte den skannade sidan.",
+    "setup.language": "Dokumentets språk",
+    "setup.textSize": "Textstorlek i gränssnittet",
+    "setup.highContrast": "Hög kontrast",
+    "setup.simpleMode": "Enkelt läge (färre verktyg synliga)",
+    "setup.sizeLarge": "Stor (rekommenderas)",
+    "setup.sizeNormal": "Normal",
+    "docLang.title": "Dokumentets språk",
+    "docLang.help": "Välj OCR-språk för det här dokumentet. Du kan välja på nytt för varje fil.",
+    "docLang.label": "OCR-språk",
+    "docLang.mixed": "Engelska + svenska",
+    "docLang.swe": "Svenska",
+    "docLang.eng": "Engelska",
+    "docLang.fraktur": "Fraktur + svenska",
+    "docLang.mixedTypeface": "Svenska + fraktur (blandat)",
+    "typeface.label": "Typsnitt",
+    "typeface.auto": "Automatiskt",
+    "typeface.autoWith": "Automatiskt: {typeface}",
+    "typeface.blackletter": "Frakturstil",
+    "typeface.antiqua": "Antikva",
+    "typeface.mixed": "Blandat (frakturstil och antikva)",
+    "typeface.unknown": "Inte avgjort",
+    "typeface.short.blackletter": "Frakturstil",
+    "typeface.short.antiqua": "Antikva",
+    "typeface.short.mixed": "Blandat",
+    "typeface.subclassLabel": "Stil",
+    "typeface.subclassNone": "Inte angiven",
+    "typeface.sub.fraktur": "Fraktur",
+    "typeface.sub.schwabacher": "Schwabacher",
+    "typeface.sub.textura": "Textura",
+    "typeface.sub.rotunda": "Rotunda",
+    "typeface.sub.renaissance": "Renässansantikva (Garamond, Caslon)",
+    "typeface.sub.transitional": "Övergångsantikva (Baskerville)",
+    "typeface.sub.didone": "Nyantikva (Bodoni, Didot, Walbaum)",
+    "typeface.sub.egyptienne": "Egyptienne",
+    "typeface.sub.grotesk": "Grotesk",
+    "typeface.sub.script": "Tryckt skrivstil",
+    "typeface.reportSubclass": "Stil, valt för hand: {name}",
+    "typeface.detect": "Analysera typsnitt",
+    "typeface.detecting": "Analyserar typsnitt…",
+    "typeface.waiting": "Väntar på att typsnittsanalysen blir klar…",
+    "typeface.notAnalysed": "Inte analyserat än",
+    "typeface.detected.blackletter": "Frakturstil upptäckt",
+    "typeface.detected.antiqua": "Antikva upptäckt",
+    "typeface.detected.mixed": "Blandat: frakturstil och antikva upptäckt",
+    "typeface.detected.unknown": "Typsnittet gick inte att avgöra",
+    "typeface.manual": "Valt för hand · upptäckt: {typeface}",
+    "typeface.blockCount": "{blackletter} av {total} block i frakturstil",
+    "typeface.failed": "Typsnittsanalysen misslyckades: {message}",
+    "typeface.report": "Typsnitt: {typeface} ({source})",
+    "typeface.sourceAuto": "upptäckt automatiskt",
+    "typeface.sourceManual": "valt för hand",
+    "typeface.reportSample": "{label}: {typeface} · säkerhet antikva {roman} / fraktur {fraktur} · ſ {longS}",
+    "typeface.sampleBand": "Sidband {n}",
+    "typeface.sampleBlock": "Block {n}",
+    "typeface.samplePage": "Sidan",
+    "editorSettings.title": "AI och redigering",
+    "editorSettings.help": "API-nyckeln sparas bara på den här datorn och följer aldrig med i exporterade projekt.",
+    "clips.title": "Urklipp",
+    "clips.help": "Klipp ut-verktyget lägger in bildurklipp i hela texten. Förhandsvisningar visas här.",
+    "shortcuts.lineMode":
+      "<kbd>Enter</kbd> godkänn och nästa · <kbd>Alt</kbd>+<kbd>↓</kbd> nästa · <kbd>Alt</kbd>+<kbd>↑</kbd> föregående · <kbd>Shift</kbd>+<kbd>Enter</kbd> ny rad",
   },
 };
 
-let currentUiLanguage = "en";
+// Status messages are written in English at the call site; this table gives
+// the Swedish text for each, with patterns for the templated ones.
+const STATUS_SV = {
+  "Ready.": "Klar.",
+  "Add transcript text before cleanup.": "Det finns ingen text att städa än.",
+  "Add transcript text before structure assist.": "Det finns ingen text att söka rubriker i än.",
+  "AI cleanup complete.": "AI-städningen är klar.",
+  "All exclusion boxes removed.": "Alla ignorerade områden är borttagna.",
+  "Applied local cleanup (no API key detected).": "Lokal städning gjord (ingen API-nyckel angiven).",
+  "Autosave data was invalid and was ignored.": "Den autosparade datan var trasig och hoppades över.",
+  "Autosave storage limit reached. Consider exporting your work.": "Lagringsutrymmet för autosparning är fullt. Exportera ditt arbete.",
+  "Could not save project. Local storage may be full.": "Projektet kunde inte sparas. Lagringsutrymmet kan vara fullt.",
+  "Could not store API key locally.": "API-nyckeln kunde inte sparas lokalt.",
+  "Deleted current line.": "Raden är borttagen.",
+  "Deleted line. Line mode closed because no lines remain.": "Raden är borttagen. Inga rader finns kvar.",
+  "Draw mode disabled.": "Markering avslutad.",
+  "Exported transcript.doc": "Exporterade transcript.doc",
+  "Exported transcript.md": "Exporterade transcript.md",
+  "Exported transcript.pdf": "Exporterade transcript.pdf",
+  "Exported transcript.txt": "Exporterade transcript.txt",
+  "Ignore Area enabled. These red masks are always ignored by OCR.": "Dra över det som ska ignoreras. Röda områden hoppas alltid över av OCR.",
+  "Image enhancement controls reset.": "Bildjusteringarna är återställda.",
+  "Inserted a new line above.": "Ny rad infogad ovanför.",
+  "Inserted a new line below.": "Ny rad infogad nedanför.",
+  "Last ignore area removed.": "Senaste ignorerade området är borttaget.",
+  "Line edits synced to transcript.": "Radändringarna är synkade till hela texten.",
+  "Line mode disabled. Transcript synced.": "Visar hela texten. Ändringarna är synkade.",
+  "Line mode enabled.": "Radvy.",
+  "Line mode must be active to delete a line.": "Öppna radvyn för att ta bort en rad.",
+  "Line mode must be active to insert a line.": "Öppna radvyn för att infoga en rad.",
+  "Line mode must be active to mark heading.": "Öppna radvyn för att markera en rubrik.",
+  "Line mode must be active to mark subheading.": "Öppna radvyn för att markera en underrubrik.",
+  "Line mode needs transcript text first (OCR or manual).": "Radvyn behöver text först, från OCR eller inskriven.",
+  "Load an image first before straighten detection.": "Ladda en bild innan du letar vinkel.",
+  "Load an image or PDF first.": "Ladda en bild eller PDF först.",
+  "Low language sanity detected. Retrying OCR with English + Swedish profile...": "Texten ser osannolik ut. Försöker igen med engelska + svenska…",
+  "Mark Work Area enabled. Drag the area you want OCR to read.": "Dra över det område som OCR ska läsa.",
+  "New project created.": "Nytt projekt skapat.",
+  "No ignore areas to undo.": "Det finns inga ignorerade områden att ångra.",
+  "No text detected. Try Text Order Mode, lower threshold, or disable Auto OCR Prep.": "Ingen text hittades. Prova läsordningsblock, lägre tröskel eller stäng av automatisk förbehandling.",
+  "No text found. Running pre-analysis recovery OCR...": "Ingen text hittades. Analyserar bilden och försöker igen…",
+  "Nothing to export yet.": "Det finns inget att exportera än.",
+  "OCR complete. You can now edit manually.": "OCR klar. Granska raderna mot bilden.",
+  "OCR library not available.": "OCR-biblioteket kunde inte laddas.",
+  "OCR recovered after pre-analysis retry.": "Texten hittades vid andra försöket.",
+  "OCR region cleared.": "Arbetsytan är borttagen.",
+  "OCR region set.": "Arbetsytan är satt.",
+  "PDF export library not available.": "PDF-biblioteket kunde inte laddas.",
+  "Please upload an image or PDF first.": "Ladda en bild eller PDF först.",
+  "Project could not be loaded.": "Projektet kunde inte öppnas.",
+  "Project exported.": "Projektet är exporterat.",
+  "Project name is required.": "Projektet behöver ett namn.",
+  "Quality mode picked English OCR profile.": "Kvalitetsläget valde engelsk OCR-profil.",
+  "Quality mode picked Swedish OCR profile.": "Kvalitetsläget valde svensk OCR-profil.",
+  "Quality mode: validating Swedish OCR profile...": "Kvalitetsläge: kontrollerar svensk OCR-profil…",
+  "Rendering first PDF page...": "Läser in första PDF-sidan…",
+  "Running cleanup...": "Städar texten…",
+  "Saved current line.": "Raden är sparad.",
+  "Select a project first.": "Välj ett projekt först.",
+  "Selected area too small.": "Området är för litet.",
+  "Session restored from local autosave.": "Arbetet är återställt från autosparningen.",
+  "Setup saved.": "Inställningarna är sparade.",
+  "Snip mode enabled. Drag to insert image clips into transcript.": "Dra över ett område för att klippa ut det som bild.",
+  "Starting OCR with text-order blocks and ignore masks (ignore masks override overlaps).": "Startar OCR med läsordningsblock och ignorerade områden…",
+  "Starting OCR...": "Startar OCR…",
+  "State loaded.": "Projektet är inläst.",
+  "Structure assist applied (headings emphasized).": "Troliga rubriker är markerade.",
+  "Text block order updated.": "Läsordningen är uppdaterad.",
+  "Text order map cleared.": "Läsordningen är rensad.",
+  "Text Order mode enabled. Mark green blocks in reading order. Ignore Areas still win on overlap.": "Dra block i den ordning texten ska läsas. Röda områden hoppas ändå över.",
+  "Transcript and clips cleared.": "Texten och urklippen är rensade.",
+  "Line approved.": "Raden är godkänd.",
+  "Line rejected.": "Raden är underkänd.",
+  "Line restored to not reviewed.": "Raden är återställd till ej granskad.",
+  "All lines approved.": "Alla rader är godkända.",
+};
+
+const STATUS_SV_PATTERNS = [
+  [/^Project saved: (.*)$/, "Projektet är sparat: $1"],
+  [/^Project loaded: (.*)$/, "Projektet är öppnat: $1"],
+  [/^Project imported: (.*)$/, "Projektet är importerat: $1"],
+  [/^Import failed: (.*)$/, "Importen misslyckades: $1"],
+  [/^Clip (\d+) inserted into transcript\.$/, "Urklipp $1 är inlagt i texten."],
+  [/^Loaded source: (.*)\. OCR language: (.*)$/, "Inläst: $1. OCR-språk: $2"],
+  [/^Failed to load file: (.*)$/, "Filen kunde inte läsas: $1"],
+  [/^Added exclusion area \((\d+)\)\.$/, "Ignorerat område tillagt ($1)."],
+  [/^Added text block (\d+)\.$/, "Block $1 tillagt i läsordningen."],
+  [/^Detected straighten angle: (.*)\. This is applied during OCR\.$/, "Hittad vinkel: $1. Den används vid OCR."],
+  [/^OCR straighten angle: (.*)$/, "OCR-vinkel: $1"],
+  [/^OCR in progress: (\d+)%$/, "OCR pågår: $1 %"],
+  [/^OCR block (\d+)\/(\d+)\.\.\.$/, "OCR block $1 av $2…"],
+  [/^OCR sanity improved \((.*)\)\.$/, "Textkvaliteten förbättrades ($1)."],
+  [/^OCR failed: (.*)$/, "OCR misslyckades: $1"],
+  [/^Cleanup failed: (.*)$/, "Städningen misslyckades: $1"],
+];
+
+function translateStatus(text) {
+  if (currentUiLanguage !== "sv" || typeof text !== "string") {
+    return text;
+  }
+  if (STATUS_SV[text]) {
+    return STATUS_SV[text];
+  }
+  for (const [pattern, replacement] of STATUS_SV_PATTERNS) {
+    if (pattern.test(text)) {
+      return text.replace(pattern, replacement);
+    }
+  }
+  return text;
+}
+
+let currentUiLanguage = "sv";
 
 function t(key, vars = {}) {
   const dict = translations[currentUiLanguage] || translations.en;
@@ -286,11 +782,58 @@ function t(key, vars = {}) {
 }
 
 function setStatus(text) {
-  statusText.textContent = text;
+  statusText.textContent = translateStatus(text);
+}
+
+function svgIcon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+function setUiLanguage(lang) {
+  currentUiLanguage = translations[lang] ? lang : "sv";
+  uiProfile.language = currentUiLanguage;
+  saveUiProfile();
+  applyI18n();
+  applySimpleModeUI();
+  updateGuideUI();
+  refreshToolLabels();
+  updateActiveBlockIndicator();
+  renderAnnotations();
+  if (lineModeActive) {
+    renderLineMode();
+  } else {
+    toggleLineModeBtn.textContent = t("btn.lineMode");
+  }
+  updateReviewProgress();
+  setOcrReport(ocrRunReport);
 }
 
 function applyI18n() {
   document.documentElement.lang = currentUiLanguage;
+  document.title = t("app.title");
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+    el.setAttribute("aria-label", t(el.dataset.i18nTitle));
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  });
+  if (langSvBtn) langSvBtn.setAttribute("aria-pressed", String(currentUiLanguage === "sv"));
+  if (langEnBtn) langEnBtn.setAttribute("aria-pressed", String(currentUiLanguage === "en"));
+  if (projectSelect && projectSelect.options[0]) projectSelect.options[0].textContent = t("label.selectProject");
+  if (approveLineBtn) approveLineBtn.querySelector("span").textContent = t("btn.approve");
+  if (scanImage) scanImage.alt = t("panel.source");
 
   if (appTitle) appTitle.textContent = t("app.title");
   if (workflowText) workflowText.textContent = t("app.workflow");
@@ -360,6 +903,8 @@ function applyI18n() {
   if (placeholderText) placeholderText.textContent = t("placeholder.source");
   if (transcriptArea) transcriptArea.placeholder = t("placeholder.transcript");
   if (lineEditArea) lineEditArea.placeholder = t("placeholder.lineEditor");
+  updateTypefaceUI();
+  renderTextSourceNote();
 }
 
 function clamp(value, min, max) {
@@ -389,6 +934,7 @@ function applySimpleModeUI() {
     });
   }
   const hidden = Boolean(simpleMode);
+  document.body.classList.toggle("is-simple", hidden);
   if (toolRowEnhance) {
     toolRowEnhance.classList.toggle("simple-hidden", hidden);
   }
@@ -416,22 +962,42 @@ function updateGuideUI() {
   };
 
   if (guideStepTitle) {
-    guideStepTitle.textContent = t("label.stepOf", { step: guidedStep });
+    guideStepTitle.textContent = t("label.stepOf", { step: activeStep });
   }
   if (guideStepText) {
-    guideStepText.textContent = steps[guidedStep];
+    guideStepText.textContent = steps[activeStep];
   }
   if (guidePrevBtn) {
-    guidePrevBtn.disabled = guidedStep <= 1;
+    guidePrevBtn.disabled = activeStep <= 1;
   }
   if (guideNextBtn) {
-    guideNextBtn.textContent = guidedStep >= 5 ? t("btn.done") : t("btn.next");
+    guideNextBtn.textContent = activeStep >= 5 ? t("btn.done") : t("btn.next");
+    guideNextBtn.disabled = activeStep >= 5;
   }
 }
 
 function applyUiProfile() {
-  document.body.classList.toggle("ui-large", uiProfile.textSize === "large");
+  const large = uiProfile.textSize === "large";
+  document.documentElement.classList.toggle("ui-large", large);
+  document.body.classList.toggle("ui-large", large);
   document.body.classList.toggle("ui-high-contrast", Boolean(uiProfile.highContrast));
+  placeProjectNameField(large);
+}
+
+// Large text has no room for the name field in the top bar; it moves into the Project menu.
+function placeProjectNameField(inMenu) {
+  const field = projectNameInput?.closest(".project-name");
+  const menu = document.getElementById("projectMenu");
+  const panel = menu?.querySelector(".menu-panel");
+  if (!field || !menu || !panel) {
+    return;
+  }
+  if (inMenu && field.parentElement !== panel) {
+    panel.prepend(field);
+  } else if (!inMenu && field.parentElement === panel) {
+    menu.before(field);
+  }
+  field.classList.toggle("in-menu", inMenu);
 }
 
 function openSetupModal() {
@@ -481,6 +1047,7 @@ function loadUiProfile() {
       textSize: parsed.textSize || "large",
       highContrast: Boolean(parsed.highContrast),
       simpleMode: parsed.simpleMode !== false,
+      language: translations[parsed.language] ? parsed.language : "sv",
     };
   } catch {
     uiProfile = {
@@ -488,8 +1055,10 @@ function loadUiProfile() {
       textSize: "large",
       highContrast: false,
       simpleMode: true,
+      language: "sv",
     };
   }
+  currentUiLanguage = uiProfile.language || "sv";
 }
 
 function applyUiProfileToControls() {
@@ -540,7 +1109,7 @@ function formatOcrReport(report) {
   if (report.qualityMode) {
     lines.push("Quality mode: ON (exhaustive OCR variants)");
   }
-  if (OCR_SWEDISH_BIAS && (report.language || "").includes("swe")) {
+  if (OCR_SWEDISH_BIAS && (report.language || "").includes("swe") && !isFrakturLanguage(report.language)) {
     lines.push("Swedish bias: ON");
   }
 
@@ -574,18 +1143,412 @@ function setOcrReport(report) {
   if (!ocrInsightsText) {
     return;
   }
-  ocrInsightsText.textContent = formatOcrReport(report);
+  const typefaceText = formatTypefaceReport();
+  const reportText = formatOcrReport(report);
+  ocrInsightsText.textContent = typefaceText ? `${typefaceText}\n\n${reportText}` : reportText;
   if (ocrInsights && report) {
     ocrInsights.open = true;
   }
 }
 
-function getSequencePalette(index) {
-  const hue = 122 + (index % 6) * 6;
+// ---------- Typeface detection (Fraktur / antiqua / mixed) ----------
+//
+// Detection runs in the browser with the OCR engine already in use: the same
+// sample crops are read once with a roman model (tessdata "swe") and once with
+// a Fraktur model (tessdata "frk"), and the model that reads the crop with a
+// clearly lower error (100 minus mean word confidence) names the typeface. The
+// error ratio is used rather than a fixed confidence gap because the two
+// models are not symmetric: the Fraktur model reads clean antiqua almost as
+// well as the roman model, while the roman model loses much more on Fraktur.
+// Long-s hits (ſ) in the Fraktur reading break near-ties. No extra library or
+// server is needed; the cost is two recognitions per sample.
+//
+// With reading-order blocks marked, each block is classified on its own;
+// otherwise up to three horizontal bands of the page (or work area) are, so a
+// page whose bands disagree is reported as mixed.
+//
+// Classes are hierarchical. Level 1 is what picks the OCR model and is what
+// gets detected: "blackletter" (Fraktur style: Fraktur, Schwabacher, Textura,
+// Rotunda; a Fraktur model), "antiqua" (all roman faces including grotesque
+// and printed script; the roman model) and "mixed". Level 2, the subclass
+// (TYPEFACE_SUBCLASSES), is only set by hand for now: detecting it needs
+// labelled examples, which reviewed pages will provide later. Handwriting
+// (latinsk kursiv, nygotisk kursiv) is out of scope; "handwriting" is reserved
+// as a level-1 value, but nothing detects or offers it.
+
+// OCR language preselected in step 3 for each typeface class. Antiqua (and an
+// undetermined result) falls back to the document language the user chose.
+// The first model named is Tesseract's primary model for the page.
+const TYPEFACE_OCR_LANGUAGE = { blackletter: "frk+swe", mixed: "swe+frk" };
+// ISO 15924 codes for PAGE XML primaryScript ("Latf - Latin (Fraktur variant)",
+// "Latn - Latin") and ground-truth metadata.
+const TYPEFACE_SCRIPT = { blackletter: "Latf", antiqua: "Latn", mixed: "Latf+Latn" };
+// Level-2 subclasses; fontFamily is the value for PAGE XML TextStyle/@fontFamily.
+const TYPEFACE_SUBCLASSES = [
+  { id: "fraktur", family: "blackletter", fontFamily: "Fraktur" },
+  { id: "schwabacher", family: "blackletter", fontFamily: "Schwabacher" },
+  { id: "textura", family: "blackletter", fontFamily: "Textura" },
+  { id: "rotunda", family: "blackletter", fontFamily: "Rotunda" },
+  { id: "renaissance", family: "antiqua", fontFamily: "Renaissance antiqua" },
+  { id: "transitional", family: "antiqua", fontFamily: "Transitional antiqua" },
+  { id: "didone", family: "antiqua", fontFamily: "Didone" },
+  { id: "egyptienne", family: "antiqua", fontFamily: "Egyptienne" },
+  { id: "grotesk", family: "antiqua", fontFamily: "Grotesque" },
+  { id: "script", family: "antiqua", fontFamily: "Script" },
+];
+const TYPEFACE_MODELS = { roman: "swe", fraktur: "frk" };
+// One model's error must be at least this many times the other's for a call,
+// and the confidences must differ by at least TYPEFACE_MIN_CONF_DIFF points.
+const TYPEFACE_ERROR_RATIO = 1.4;
+const TYPEFACE_MIN_CONF_DIFF = 3;
+// Share of letters read as long s (ſ) by the Fraktur model that settles a near-tie.
+const TYPEFACE_LONG_S_RATE = 0.012;
+const TYPEFACE_MAX_SAMPLE_PIXELS = 3000000;
+// Below three bands of this height the page is read as one sample.
+const TYPEFACE_MIN_BAND_HEIGHT = 200;
+const TYPEFACE_MAX_BLOCKS = 8;
+
+function isFrakturLanguage(lang) {
+  return /(^|\+)frk(\+|$)/.test(lang || "");
+}
+
+function getEffectiveTypeface() {
+  if (!typefaceState) {
+    return "unknown";
+  }
+  return typefaceState.choice && typefaceState.choice !== "auto" ? typefaceState.choice : typefaceState.detected || "unknown";
+}
+
+function getTypefaceScript(typeface = getEffectiveTypeface()) {
+  return TYPEFACE_SCRIPT[typeface] || "";
+}
+
+function typefaceName(typeface) {
+  return t(`typeface.${typeface || "unknown"}`);
+}
+
+function getTypefaceSubclass() {
+  const id = typefaceState?.subclass;
+  return TYPEFACE_SUBCLASSES.find((item) => item.id === id) || null;
+}
+
+// Drop a hand-set subclass that no longer fits the level-1 class (a mixed or
+// undetermined page accepts any subclass).
+function reconcileTypefaceSubclass() {
+  const subclass = getTypefaceSubclass();
+  const effective = getEffectiveTypeface();
+  if (subclass && (effective === "blackletter" || effective === "antiqua") && subclass.family !== effective) {
+    typefaceState.subclass = "";
+  }
+}
+
+// Older saved state used "fraktur" as the level-1 class.
+function normalizeTypefaceState(state) {
+  if (!state || typeof state !== "object") {
+    return null;
+  }
+  const level1 = (value) => (value === "fraktur" ? "blackletter" : value);
   return {
-    border: `hsl(${hue} 48% 36%)`,
-    fill: `hsl(${hue} 55% 45% / 0.24)`,
-    label: `hsl(${hue} 52% 24% / 0.94)`,
+    ...state,
+    detected: level1(state.detected) || "unknown",
+    choice: level1(state.choice) || "auto",
+    subclass: typeof state.subclass === "string" ? state.subclass : "",
+    samples: Array.isArray(state.samples) ? state.samples.map((sample) => ({ ...sample, typeface: level1(sample.typeface) })) : [],
+  };
+}
+
+function renderTypefaceSubclassOptions() {
+  if (!typefaceSubclassSelect) {
+    return;
+  }
+  const effective = getEffectiveTypeface();
+  const families = effective === "blackletter" || effective === "antiqua" ? [effective] : ["blackletter", "antiqua"];
+  typefaceSubclassSelect.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = t("typeface.subclassNone");
+  typefaceSubclassSelect.appendChild(none);
+  families.forEach((family) => {
+    const group = document.createElement("optgroup");
+    group.label = t(`typeface.short.${family}`);
+    TYPEFACE_SUBCLASSES.filter((item) => item.family === family).forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = t(`typeface.sub.${item.id}`);
+      group.appendChild(option);
+    });
+    typefaceSubclassSelect.appendChild(group);
+  });
+  typefaceSubclassSelect.value = getTypefaceSubclass()?.id || "";
+}
+
+function sameRect(a, b) {
+  return Boolean(a && b) && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+// Per-block result for the block at this index, matched on geometry so a
+// reordered block keeps its result and a moved or resized one loses it.
+function getBlockTypeface(index) {
+  const rect = sequenceRects[index];
+  if (!rect || !typefaceState || !Array.isArray(typefaceState.samples)) {
+    return null;
+  }
+  const sample = typefaceState.samples.find((item) => item.kind === "block" && sameRect(item.blockRect, rect));
+  return sample ? sample.typeface : null;
+}
+
+function blocksNeedTypefaceDetection() {
+  if (!sequenceRects.length) {
+    return false;
+  }
+  return sequenceRects.slice(0, TYPEFACE_MAX_BLOCKS).some((_, index) => getBlockTypeface(index) === null);
+}
+
+// Keep a sample crop within a pixel budget by taking a centred horizontal
+// strip, so a large block or page band stays quick to read twice.
+function limitTypefaceSampleRect(rect) {
+  if (rect.w * rect.h <= TYPEFACE_MAX_SAMPLE_PIXELS) {
+    return { ...rect };
+  }
+  const h = Math.max(40, Math.floor(TYPEFACE_MAX_SAMPLE_PIXELS / Math.max(1, rect.w)));
+  return { x: rect.x, y: Math.round(rect.y + (rect.h - h) / 2), w: rect.w, h: Math.min(rect.h, h) };
+}
+
+function getTypefaceSampleRegions() {
+  if (sequenceRects.length) {
+    return sequenceRects.slice(0, TYPEFACE_MAX_BLOCKS).map((rect, index) => ({
+      kind: "block",
+      index: index + 1,
+      blockRect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+      rect: limitTypefaceSampleRect(rect),
+    }));
+  }
+  const area = ocrRegion || { x: 0, y: 0, w: scanImage.naturalWidth, h: scanImage.naturalHeight };
+  if (area.h < TYPEFACE_MIN_BAND_HEIGHT * 3) {
+    return [{ kind: "page", index: 1, rect: limitTypefaceSampleRect(area) }];
+  }
+  // Three contiguous bands (top, middle, bottom), each trimmed to a centred
+  // strip within the pixel budget; bands that disagree make the page mixed.
+  const bandH = Math.floor(area.h / 3);
+  return [0, 1, 2].map((band) => ({
+    kind: "band",
+    index: band + 1,
+    rect: limitTypefaceSampleRect({ x: area.x, y: area.y + band * bandH, w: area.w, h: band === 2 ? area.h - 2 * bandH : bandH }),
+  }));
+}
+
+// Mean word confidence weighted by letters, over words with at least two
+// letters, so stray marks and punctuation do not decide the result.
+function measureTypefaceReading(result) {
+  const words = (result?.data?.words || [])
+    .map((word) => ({ letters: (String(word.text || "").match(/\p{L}/gu) || []).length, confidence: Number(word.confidence) || 0 }))
+    .filter((word) => word.letters >= 2);
+  const letters = words.reduce((sum, word) => sum + word.letters, 0);
+  const weighted = words.reduce((sum, word) => sum + word.confidence * word.letters, 0);
+  const text = String(result?.data?.text || "");
+  return {
+    words: words.length,
+    letters,
+    confidence: letters ? weighted / letters : 0,
+    longS: (text.match(/ſ/g) || []).length,
+  };
+}
+
+function classifyTypefaceSample(roman, fraktur) {
+  if (Math.max(roman.words, fraktur.words) < 3) {
+    return "unknown";
+  }
+  const diff = fraktur.confidence - roman.confidence;
+  const ratio = Math.max(1, 100 - roman.confidence) / Math.max(1, 100 - fraktur.confidence);
+  if (ratio >= TYPEFACE_ERROR_RATIO && diff >= TYPEFACE_MIN_CONF_DIFF) {
+    return "blackletter";
+  }
+  if (ratio <= 1 / TYPEFACE_ERROR_RATIO && -diff >= TYPEFACE_MIN_CONF_DIFF) {
+    return "antiqua";
+  }
+  const longSRate = fraktur.longS / Math.max(1, fraktur.letters);
+  if (longSRate >= TYPEFACE_LONG_S_RATE && ratio > 1 / TYPEFACE_ERROR_RATIO) {
+    return "blackletter";
+  }
+  return "unknown";
+}
+
+function combineTypefaces(classes) {
+  const found = new Set(classes.filter((item) => item === "blackletter" || item === "antiqua"));
+  if (found.size > 1) {
+    return "mixed";
+  }
+  return found.size ? [...found][0] : "unknown";
+}
+
+function hasOcrLanguageOption(lang) {
+  return Array.from(ocrLangSelect.options).some((option) => option.value === lang);
+}
+
+// Preselect the OCR language for the effective typeface (step 3).
+function applyTypefaceLanguage() {
+  if (!typefaceState) {
+    return;
+  }
+  const typeface = getEffectiveTypeface();
+  const lang = TYPEFACE_OCR_LANGUAGE[typeface] || typefaceState.baseLanguage || "eng+swe";
+  if (hasOcrLanguageOption(lang) && ocrLangSelect.value !== lang) {
+    ocrLangSelect.value = lang;
+  }
+}
+
+function updateTypefaceUI() {
+  if (!typefaceSelect || !typefaceStatus) {
+    return;
+  }
+  const detected = typefaceState?.detected || "unknown";
+  const analysed = Boolean(typefaceState && typefaceState.timestamp);
+  const autoOption = typefaceSelect.querySelector('option[value="auto"]');
+  if (autoOption) {
+    autoOption.textContent = analysed && detected !== "unknown" ? t("typeface.autoWith", { typeface: t(`typeface.short.${detected}`) }) : t("typeface.auto");
+  }
+  typefaceSelect.value = typefaceState?.choice || "auto";
+  renderTypefaceSubclassOptions();
+
+  let status;
+  if (typefaceDetectionPromise) {
+    status = t("typeface.detecting");
+  } else if (!analysed) {
+    status = t("typeface.notAnalysed");
+  } else if (typefaceState.choice && typefaceState.choice !== "auto") {
+    status = t("typeface.manual", { typeface: typefaceName(detected) });
+  } else {
+    status = t(`typeface.detected.${detected}`);
+    const blocks = (typefaceState.samples || []).filter((item) => item.kind === "block");
+    if (detected === "mixed" && blocks.length) {
+      status += ` · ${t("typeface.blockCount", {
+        blackletter: blocks.filter((item) => item.typeface === "blackletter").length,
+        total: blocks.length,
+      })}`;
+    }
+  }
+  typefaceStatus.textContent = status;
+  if (detectTypefaceBtn) {
+    detectTypefaceBtn.disabled = Boolean(typefaceDetectionPromise) || !scanImage.src;
+  }
+}
+
+function formatTypefaceReport() {
+  if (!typefaceState || !typefaceState.timestamp) {
+    return "";
+  }
+  const manual = typefaceState.choice && typefaceState.choice !== "auto";
+  const lines = [
+    t("typeface.report", {
+      typeface: typefaceName(getEffectiveTypeface()),
+      source: manual ? t("typeface.sourceManual") : t("typeface.sourceAuto"),
+    }),
+  ];
+  const subclass = getTypefaceSubclass();
+  if (subclass) {
+    lines.push(t("typeface.reportSubclass", { name: t(`typeface.sub.${subclass.id}`) }));
+  }
+  (typefaceState.samples || []).forEach((sample) => {
+    const labelKey = sample.kind === "block" ? "typeface.sampleBlock" : sample.kind === "band" ? "typeface.sampleBand" : "typeface.samplePage";
+    lines.push(
+      `- ${t("typeface.reportSample", {
+        label: t(labelKey, { n: sample.index }),
+        typeface: sample.typeface === "unknown" ? typefaceName("unknown") : t(`typeface.short.${sample.typeface}`),
+        roman: Math.round(sample.roman.confidence),
+        fraktur: Math.round(sample.fraktur.confidence),
+        longS: sample.fraktur.longS,
+      })}`
+    );
+  });
+  return lines.join("\n");
+}
+
+async function createTypefaceWorker(lang) {
+  const worker = await window.Tesseract.createWorker(lang, 1);
+  await worker.setParameters({ tessedit_pageseg_mode: 3 });
+  return worker;
+}
+
+// Classify the scan's typeface and preselect the OCR language. Concurrent
+// calls share one run; runOcr waits for it so the preselection lands first.
+function detectTypeface() {
+  if (!scanImage.src || !window.Tesseract) {
+    return Promise.resolve(null);
+  }
+  if (typefaceDetectionPromise) {
+    return typefaceDetectionPromise;
+  }
+  const imageAtStart = scanImage.src;
+  typefaceDetectionPromise = (async () => {
+    const workers = [];
+    await Promise.resolve();
+    try {
+      setStatus(t("typeface.detecting"));
+      const regions = getTypefaceSampleRegions();
+      const [roman, fraktur] = await Promise.all([
+        createTypefaceWorker(TYPEFACE_MODELS.roman),
+        createTypefaceWorker(TYPEFACE_MODELS.fraktur),
+      ]);
+      workers.push(roman, fraktur);
+      const samples = [];
+      for (const region of regions) {
+        const canvas = rotateCanvas(buildOcrCanvas(region.rect, autoPrepToggle.checked), deskewAngle);
+        const [romanResult, frakturResult] = await Promise.all([roman.recognize(canvas), fraktur.recognize(canvas)]);
+        const romanReading = measureTypefaceReading(romanResult);
+        const frakturReading = measureTypefaceReading(frakturResult);
+        samples.push({
+          kind: region.kind,
+          index: region.index,
+          rect: region.rect,
+          ...(region.blockRect ? { blockRect: region.blockRect } : {}),
+          typeface: classifyTypefaceSample(romanReading, frakturReading),
+          roman: romanReading,
+          fraktur: frakturReading,
+        });
+      }
+      if (scanImage.src !== imageAtStart) {
+        return null;
+      }
+      const detected = combineTypefaces(samples.map((sample) => sample.typeface));
+      const previous = typefaceState || {};
+      typefaceState = {
+        detected,
+        choice: previous.choice || "auto",
+        subclass: previous.subclass || "",
+        baseLanguage: previous.baseLanguage || (isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value),
+        scope: sequenceRects.length ? "blocks" : "page",
+        method: `tesseract ${TYPEFACE_MODELS.roman} vs ${TYPEFACE_MODELS.fraktur}, word-confidence error ratio`,
+        samples,
+        timestamp: new Date().toISOString(),
+      };
+      reconcileTypefaceSubclass();
+      applyTypefaceLanguage();
+      setStatus(t(`typeface.detected.${getEffectiveTypeface()}`));
+      return typefaceState;
+    } catch (error) {
+      setStatus(t("typeface.failed", { message: error?.message || String(error) }));
+      return null;
+    } finally {
+      await Promise.all(workers.map((worker) => worker.terminate().catch(() => {})));
+      typefaceDetectionPromise = null;
+      updateTypefaceUI();
+      setOcrReport(ocrRunReport);
+      renderBlockList();
+      scheduleSave();
+    }
+  })();
+  updateTypefaceUI();
+  return typefaceDetectionPromise;
+}
+
+// Reading-order blocks are drawn in the blue-pencil family, stepping the hue a
+// little per block so neighbouring blocks stay distinguishable.
+function getSequencePalette(index) {
+  const hue = 205 + (index % 5) * 7;
+  return {
+    border: `hsl(${hue} 70% 38%)`,
+    fill: `hsl(${hue} 75% 45% / 0.14)`,
+    label: `hsl(${hue} 72% 32%)`,
   };
 }
 
@@ -684,6 +1647,9 @@ function getAppState() {
     editedLines,
     lineKinds,
     lineBlockRefs,
+    lineStatus,
+    lineGeometry,
+    textSource,
     currentLineIndex,
     currentImageName,
     sourceImageData: scanImage.src && scanImage.src.startsWith("data:") ? scanImage.src : "",
@@ -703,6 +1669,16 @@ function getAppState() {
     simpleMode,
     guidedStep,
     ocrRunReport,
+    // Typeface class (detected and/or chosen), with its ISO 15924 script code
+    // for PAGE XML primaryScript and ground-truth metadata.
+    typeface: typefaceState
+      ? {
+          ...typefaceState,
+          effective: getEffectiveTypeface(),
+          script: getTypefaceScript(),
+          fontFamily: getTypefaceSubclass()?.fontFamily || "",
+        }
+      : null,
   };
 }
 
@@ -729,7 +1705,12 @@ function applyAppState(state) {
   }
 
   ocrLangSelect.value = state.ocrLanguage || "eng+swe";
+  if (!ocrLangSelect.value) {
+    ocrLangSelect.value = "eng+swe";
+  }
   psmSelect.value = state.psmMode || "4";
+  typefaceState = normalizeTypefaceState(state.typeface);
+  updateTypefaceUI();
   autoPrepToggle.checked = state.autoPrep !== false;
   ocrUseVisualToolsToggle.checked = state.ocrUseVisualTools !== false;
   autoDeskewToggle.checked = state.autoDeskew !== false;
@@ -755,6 +1736,13 @@ function applyAppState(state) {
   if (lineBlockRefs.length !== editedLines.length) {
     lineBlockRefs = editedLines.map(() => null);
   }
+  lineStatus = Array.isArray(state.lineStatus) ? state.lineStatus : [];
+  if (lineStatus.length !== editedLines.length) {
+    lineStatus = editedLines.map((_, index) => lineStatus[index] || "todo");
+  }
+  lineGeometry = Array.isArray(state.lineGeometry) && state.lineGeometry.length === editedLines.length ? state.lineGeometry : [];
+  textSource = state.textSource && typeof state.textSource === "object" ? state.textSource : null;
+  renderTextSourceNote();
   currentLineIndex = Number(state.currentLineIndex) || 0;
   currentImageName = state.currentImageName || "";
 
@@ -950,7 +1938,7 @@ function loadProjectByName(name) {
 
 function createNewProject() {
   const hasData = Boolean(transcriptArea.value.trim() || sequenceRects.length || excludeRects.length || ocrRegion);
-  if (hasData && !window.confirm("Start a new project and clear current workspace?")) {
+  if (hasData && !window.confirm(t("confirm.newProject"))) {
     return;
   }
 
@@ -961,6 +1949,9 @@ function createNewProject() {
     sourceLines: [],
     editedLines: [],
     lineKinds: [],
+    lineStatus: [],
+    lineGeometry: [],
+    textSource: null,
     currentLineIndex: 0,
     currentImageName: "",
     sourceImageData: "",
@@ -980,6 +1971,7 @@ function createNewProject() {
     simpleMode: uiProfile.simpleMode !== false,
     guidedStep: 1,
     ocrRunReport: null,
+    typeface: null,
   };
   applyAppState(blank);
   scanImage.removeAttribute("src");
@@ -987,7 +1979,7 @@ function createNewProject() {
   placeholderText.style.display = "grid";
   clipsContainer.innerHTML = "";
   if (projectNameInput) {
-    projectNameInput.value = "Untitled Project";
+    projectNameInput.value = t("label.untitled");
   }
   if (projectSelect) {
     projectSelect.value = "";
@@ -1095,6 +2087,10 @@ function setLineStateFromTranscript(text) {
   sourceLines = lines;
   editedLines = parsed.map((item) => item.text);
   lineKinds = parsed.map((item) => (item.kind === "normal" ? classifyLineKindHeuristic(item.text) : item.kind));
+  lineStatus = lines.map(() => "todo");
+  if (lineGeometry.length !== lines.length) {
+    lineGeometry = [];
+  }
   lineBlockRefs = lines.map((_, index) => {
     if (!sequenceRects.length) {
       return null;
@@ -1201,6 +2197,147 @@ function getBlockEditedCount(blockIndex) {
   return count;
 }
 
+// The changed stretch between the OCR line and the corrected line, widened to
+// whole words so the proof mark reads "ickc → icke" rather than "c → e".
+function getLineCorrection(index) {
+  const before = parseLineKind(sourceLines[index] || "").text.replace(/\s+/g, " ").trim();
+  const after = (editedLines[index] || "").replace(/\s+/g, " ").trim();
+  if (before === after) {
+    return null;
+  }
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) {
+    start += 1;
+  }
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  while (start > 0 && after[start - 1] !== " ") {
+    start -= 1;
+  }
+  while (endAfter < after.length && after[endAfter] !== " ") {
+    endAfter += 1;
+    endBefore += 1;
+  }
+  endBefore = Math.min(endBefore, before.length);
+  return {
+    prefix: after.slice(0, start),
+    removed: before.slice(start, endBefore),
+    inserted: after.slice(start, endAfter),
+    suffix: after.slice(endAfter),
+  };
+}
+
+function renderLineTextWithCorrection(container, index) {
+  const correction = getLineCorrection(index);
+  const fullText = editedLines[index] ?? sourceLines[index] ?? "";
+  if (!correction || !correction.inserted) {
+    container.textContent = fullText;
+    return;
+  }
+  container.append(correction.prefix);
+  const ins = document.createElement("ins");
+  ins.textContent = correction.inserted;
+  container.append(ins, correction.suffix);
+}
+
+function truncateMark(text, max = 16) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function renderLineMargin(container, index) {
+  const status = lineStatus[index] || "todo";
+  const kind = lineKinds[index] || "normal";
+  const correction = getLineCorrection(index);
+
+  if (correction) {
+    const fix = document.createElement("span");
+    fix.className = "mark mark-fix";
+    fix.title = `${correction.removed || "∅"} → ${correction.inserted || "∅"}`;
+    const del = document.createElement("del");
+    del.textContent = truncateMark(correction.removed || "∅");
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = "→";
+    fix.append(del, arrow, truncateMark(correction.inserted || "∅"));
+    container.appendChild(fix);
+  }
+
+  if (kind !== "normal") {
+    const kindMark = document.createElement("span");
+    kindMark.className = "mark mark-kind";
+    kindMark.textContent = getKindLabel(kind);
+    container.appendChild(kindMark);
+  }
+
+  const mark = document.createElement("span");
+  mark.className = `mark mark-${status}`;
+  if (status === "ok") {
+    mark.append(svgIcon("check"), t("status.ok"));
+  } else if (status === "rejected") {
+    mark.textContent = t("status.rejected");
+  } else {
+    mark.append(svgIcon("ring"), t("status.todo"));
+  }
+  if (status === "ok" && index === lastApprovedIndex) {
+    mark.classList.add("mark-landed");
+  }
+  container.appendChild(mark);
+}
+
+function updateReviewProgress() {
+  const total = sourceLines.length;
+  const done = lineStatus.filter((status) => status === "ok").length;
+  if (reviewProgressText) {
+    reviewProgressText.textContent = t("label.reviewProgress", { done, total });
+  }
+  if (reviewProgressBar) {
+    reviewProgressBar.max = Math.max(1, total);
+    reviewProgressBar.value = done;
+  }
+}
+
+function setCurrentLineStatus(status) {
+  if (!lineModeActive || !sourceLines.length) {
+    return;
+  }
+  saveCurrentLineEdit();
+  lineStatus[currentLineIndex] = status;
+  buildTranscriptFromLines();
+}
+
+function approveCurrentLine() {
+  if (!lineModeActive || !sourceLines.length) {
+    return;
+  }
+  setCurrentLineStatus("ok");
+  lastApprovedIndex = currentLineIndex;
+  const isLast = currentLineIndex >= sourceLines.length - 1;
+  if (!isLast) {
+    currentLineIndex += 1;
+  }
+  renderLineMode();
+  lastApprovedIndex = -1;
+  renderAnnotations();
+  scheduleSave();
+  const allDone = lineStatus.every((status) => status === "ok");
+  setStatus(allDone ? "All lines approved." : "Line approved.");
+}
+
+function toggleRejectCurrentLine() {
+  if (!lineModeActive || !sourceLines.length) {
+    return;
+  }
+  const next = (lineStatus[currentLineIndex] || "todo") === "rejected" ? "todo" : "rejected";
+  setCurrentLineStatus(next);
+  renderLineMode();
+  scheduleSave();
+  setStatus(next === "rejected" ? "Line rejected." : "Line restored to not reviewed.");
+}
+
 function renderLineMode() {
   if (lineKinds.length !== sourceLines.length) {
     lineKinds = sourceLines.map((_, index) => lineKinds[index] || "normal");
@@ -1210,33 +2347,95 @@ function renderLineMode() {
       lineBlockRefs[index] !== undefined ? lineBlockRefs[index] : null
     );
   }
+  if (lineStatus.length !== sourceLines.length) {
+    lineStatus = sourceLines.map((_, index) => lineStatus[index] || "todo");
+  }
+  if (lineGeometry.length && lineGeometry.length !== sourceLines.length) {
+    lineGeometry = sourceLines.map((_, index) => lineGeometry[index] || null);
+  }
+
+  // Keep the editor's focus across the re-render: it is moved into the active line.
+  const editorHadFocus = document.activeElement === lineEditArea;
+  lineEditorEl.remove();
   sourceLinesList.innerHTML = "";
 
+  if (!sourceLines.length) {
+    const empty = document.createElement("li");
+    empty.className = "block-empty galley-empty";
+    empty.textContent = t("galley.empty");
+    sourceLinesList.appendChild(empty);
+  }
+
+  let activeLi = null;
   sourceLines.forEach((line, index) => {
     const li = document.createElement("li");
-    li.textContent = buildLineOutput(editedLines[index] || line, lineKinds[index] || "normal");
-    if ((lineKinds[index] || "normal") === "heading") {
-      li.classList.add("heading");
-    } else if ((lineKinds[index] || "normal") === "subheading") {
-      li.classList.add("subheading");
+    const kind = lineKinds[index] || "normal";
+    const status = lineStatus[index] || "todo";
+    li.className = `galley-line status-${status}`;
+    if (kind !== "normal") {
+      li.classList.add(kind);
     }
+
+    const no = document.createElement("span");
+    no.className = "gl-no";
+    no.textContent = String(index + 1);
+
+    const text = document.createElement("span");
+    text.className = "gl-text";
+    const margin = document.createElement("span");
+    margin.className = "gl-margin";
+
     if (index === currentLineIndex) {
       li.classList.add("active");
+      li.setAttribute("aria-current", "true");
+      text.appendChild(lineEditorEl);
+      activeLi = li;
+    } else {
+      renderLineTextWithCorrection(text, index);
+      li.addEventListener("click", () => {
+        saveCurrentLineEdit();
+        currentLineIndex = index;
+        renderLineMode();
+        lineEditArea.focus();
+        scheduleSave();
+      });
     }
-    li.addEventListener("click", () => {
-      saveCurrentLineEdit();
-      currentLineIndex = index;
-      lineEditArea.value = editedLines[currentLineIndex] || "";
-      renderLineMode();
-      scheduleSave();
-    });
+    renderLineMargin(margin, index);
+
+    li.appendChild(no);
+    li.appendChild(text);
+    li.appendChild(margin);
     sourceLinesList.appendChild(li);
   });
 
-  lineModeCount.textContent = `Line ${Math.min(currentLineIndex + 1, sourceLines.length)} / ${sourceLines.length}`;
+  if (!sourceLines.length) {
+    lineModePanel.appendChild(lineEditorEl);
+  }
+
+  if (activeLi) {
+    activeLi.scrollIntoView({ block: "nearest" });
+  }
+  if (editorHadFocus) {
+    lineEditArea.focus();
+  }
+
+  lineModeCount.textContent = t("label.lineOf", {
+    n: Math.min(currentLineIndex + 1, sourceLines.length),
+    total: sourceLines.length,
+  });
   lineEditArea.value = editedLines[currentLineIndex] || "";
   const currentKind = lineKinds[currentLineIndex] || "normal";
+  const currentStatus = lineStatus[currentLineIndex] || "todo";
   currentFocusLineIndex = currentLineIndex;
+  if (lineStatusIndicator) {
+    lineStatusIndicator.textContent = t(`status.${currentStatus}`);
+    lineStatusIndicator.className = `line-status-indicator ${currentStatus}`;
+  }
+  if (rejectLineBtn) {
+    rejectLineBtn.textContent = currentStatus === "rejected" ? t("btn.unreject") : t("btn.reject");
+    rejectLineBtn.classList.toggle("is-on", currentStatus === "rejected");
+  }
+  updateReviewProgress();
   if (lineTypeIndicator) {
     lineTypeIndicator.textContent = t("label.typePrefix", { type: getKindLabel(currentKind) });
   }
@@ -1256,11 +2455,14 @@ function renderLineMode() {
       lineBlockMap.textContent = t("label.blockMapEmpty");
     } else {
       const local = getLocalLineInfo(currentLineIndex, mapped);
-      if (local) {
-        lineBlockMap.textContent = `Block: ${mapped + 1} / ${sequenceRects.length} • Row: ${local.localIndex + 1} / ${local.total} (L${currentLineIndex + 1})`;
-      } else {
-        lineBlockMap.textContent = `Block: ${mapped + 1} / ${sequenceRects.length} (L${currentLineIndex + 1})`;
-      }
+      lineBlockMap.textContent = local
+        ? t("label.blockMap", {
+            block: mapped + 1,
+            blocks: sequenceRects.length,
+            row: local.localIndex + 1,
+            rows: local.total,
+          })
+        : t("label.blockMapShort", { block: mapped + 1, blocks: sequenceRects.length });
     }
   }
 
@@ -1309,6 +2511,8 @@ function enterLineMode() {
     editedLines = [...pendingLineModeInit.edited];
     lineKinds = [...pendingLineModeInit.kinds];
     lineBlockRefs = [...pendingLineModeInit.blockRefs];
+    lineStatus = sourceLines.map(() => "todo");
+    lineGeometry = [];
     currentLineIndex = 0;
     pendingLineModeInit = null;
   } else {
@@ -1367,7 +2571,11 @@ function insertLineAboveCurrent() {
   sourceLines.splice(insertIndex, 0, "");
   editedLines.splice(insertIndex, 0, "");
   lineKinds.splice(insertIndex, 0, "normal");
+  lineStatus.splice(insertIndex, 0, "todo");
   lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
+  if (lineGeometry.length) {
+    lineGeometry.splice(insertIndex, 0, null);
+  }
 
   currentLineIndex = insertIndex;
   renderLineMode();
@@ -1389,7 +2597,11 @@ function insertLineBelowCurrent() {
   sourceLines.splice(insertIndex, 0, "");
   editedLines.splice(insertIndex, 0, "");
   lineKinds.splice(insertIndex, 0, "normal");
+  lineStatus.splice(insertIndex, 0, "todo");
   lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
+  if (lineGeometry.length) {
+    lineGeometry.splice(insertIndex, 0, null);
+  }
 
   currentLineIndex = insertIndex;
   renderLineMode();
@@ -1402,14 +2614,18 @@ function deleteCurrentLine() {
     setStatus("Line mode must be active to delete a line.");
     return;
   }
-  if (!window.confirm("Delete current line? This cannot be undone.")) {
+  if (!window.confirm(t("confirm.deleteLine"))) {
     return;
   }
 
   sourceLines.splice(currentLineIndex, 1);
   editedLines.splice(currentLineIndex, 1);
   lineKinds.splice(currentLineIndex, 1);
+  lineStatus.splice(currentLineIndex, 1);
   lineBlockRefs.splice(currentLineIndex, 1);
+  if (lineGeometry.length) {
+    lineGeometry.splice(currentLineIndex, 1);
+  }
 
   if (!sourceLines.length) {
     lineModeActive = false;
@@ -1994,10 +3210,12 @@ function getSanityScore(text, languageHint) {
     return 0;
   }
 
-  const letters = (sample.match(/[A-Za-zÅÄÖåäö]/g) || []).length;
+  // ſ, ꝛ and other letters common in Fraktur-era Swedish count as letters, so
+  // a verbatim Fraktur reading is not scored as noise.
+  const letters = (sample.match(/[A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ]/g) || []).length;
   const digits = (sample.match(/[0-9]/g) || []).length;
-  const symbols = (sample.match(/[^A-Za-zÅÄÖåäö0-9\s.,;:!?'"()\-\n]/g) || []).length;
-  const words = (sample.match(/[A-Za-zÅÄÖåäö]{2,}/g) || []);
+  const symbols = (sample.match(/[^A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ0-9\s.,;:!?'"()\-\n]/g) || []).length;
+  const words = (sample.match(/[A-Za-zÅÄÖåäöÆØæøÜüÉéſꝛ]{2,}/g) || []);
   const totalChars = sample.length;
   const letterRatio = letters / Math.max(1, totalChars);
   const symbolPenalty = symbols / Math.max(1, totalChars);
@@ -2415,7 +3633,7 @@ function updateActiveBlockIndicator() {
   }
 
   if (currentFocusAnnotation?.type === "sequence") {
-    activeBlockIndicator.textContent = `Block ${currentFocusAnnotation.index + 1} / ${sequenceRects.length}`;
+    activeBlockIndicator.textContent = t("label.blockShort", { block: currentFocusAnnotation.index + 1, blocks: sequenceRects.length });
     return;
   }
 
@@ -2443,6 +3661,17 @@ function getRectForAnnotation(annotation) {
   return null;
 }
 
+function getLineBox(lineIndex) {
+  if (lineIndex === null || lineIndex === undefined || lineIndex < 0) {
+    return null;
+  }
+  const box = lineGeometry[lineIndex]?.bbox;
+  if (!box || ![box.x, box.y, box.w, box.h].every(Number.isFinite) || box.w <= 0 || box.h <= 0) {
+    return null;
+  }
+  return box;
+}
+
 function updateReadingGuide() {
   if (!readingGuide) {
     return;
@@ -2456,38 +3685,60 @@ function updateReadingGuide() {
 
   const overlay = naturalToOverlayRect(rect);
   let y = overlay.top + overlay.height / 2;
+  let bandHeight = 24;
   if (currentFocusAnnotation?.type === "sequence" && currentFocusLineIndex !== null && currentFocusLineIndex >= 0) {
     const local = getLocalLineInfo(currentFocusLineIndex, currentFocusAnnotation.index);
     if (local && local.total > 0) {
+      bandHeight = overlay.height / local.total;
       y = overlay.top + ((local.localIndex + 0.5) / local.total) * overlay.height;
     }
   }
-  readingGuide.style.top = `${y}px`;
+  let bandLeft = overlay.left;
+  let bandWidth = overlay.width;
+  const lineBox = currentFocusAnnotation?.type === "sequence" ? getLineBox(currentFocusLineIndex) : null;
+  if (lineBox) {
+    // Imported lines carry their own coordinates: the band covers the printed line itself.
+    const lineOverlay = naturalToOverlayRect(lineBox);
+    y = lineOverlay.top + lineOverlay.height / 2;
+    bandHeight = lineOverlay.height;
+    bandLeft = lineOverlay.left;
+    bandWidth = lineOverlay.width;
+  }
+  bandHeight = Math.max(12, bandHeight);
+  readingGuide.style.top = `${y - bandHeight / 2}px`;
+  readingGuide.style.height = `${bandHeight}px`;
+  readingGuide.style.left = `${bandLeft}px`;
+  readingGuide.style.width = `${bandWidth}px`;
+  const visibleLeft = Math.max(0, imageFrame.scrollLeft - bandLeft);
+  readingGuide.style.setProperty("--guide-x", `${Math.min(visibleLeft, Math.max(0, bandWidth - 120))}px`);
+  // The line number sits in the gutter left of the block so it never covers print;
+  // it moves inside the band only when there is no gutter to use.
+  readingGuide.classList.toggle("tag-inside", bandLeft < 72 || visibleLeft > 0);
 
   if (readingGuideLabel) {
     if (currentFocusAnnotation?.type === "sequence") {
       if (currentFocusLineIndex !== null && currentFocusLineIndex >= 0) {
         const local = getLocalLineInfo(currentFocusLineIndex, currentFocusAnnotation.index);
         if (local) {
-          readingGuideLabel.textContent = `Block ${currentFocusAnnotation.index + 1} • Row ${local.localIndex + 1}/${local.total} (L${currentFocusLineIndex + 1})`;
+          readingGuideLabel.textContent = t("label.blockMap", { block: currentFocusAnnotation.index + 1, blocks: sequenceRects.length, row: local.localIndex + 1, rows: local.total });
         } else {
-          readingGuideLabel.textContent = `Block ${currentFocusAnnotation.index + 1} • L${currentFocusLineIndex + 1}`;
+          readingGuideLabel.textContent = t("label.blockMapShort", { block: currentFocusAnnotation.index + 1, blocks: sequenceRects.length });
         }
       } else {
-        readingGuideLabel.textContent = `Block ${currentFocusAnnotation.index + 1}`;
+        readingGuideLabel.textContent = t("label.blockMapShort", { block: currentFocusAnnotation.index + 1, blocks: sequenceRects.length });
       }
     } else if (currentFocusAnnotation?.type === "region") {
-      readingGuideLabel.textContent = "Text Area";
+      readingGuideLabel.textContent = t("label.textArea");
     } else {
-      readingGuideLabel.textContent = "Focus";
+      readingGuideLabel.textContent = t("label.focus");
     }
   }
   if (readingGuideLineNo) {
     readingGuideLineNo.textContent =
-      currentFocusLineIndex !== null && currentFocusLineIndex >= 0 ? `L${currentFocusLineIndex + 1}` : "L-";
+      currentFocusLineIndex !== null && currentFocusLineIndex >= 0 ? t("label.lineN", { n: currentFocusLineIndex + 1 }) : "";
   }
   if (readingGuideArrow) {
-    readingGuideArrow.textContent = "▶";
+    readingGuideArrow.textContent = "";
   }
 
   readingGuide.classList.remove("hidden");
@@ -2615,7 +3866,8 @@ function createDeleteButton(annotation, titleText) {
   button.type = "button";
   button.className = "annotation-delete";
   button.title = titleText;
-  button.textContent = "x";
+  button.setAttribute("aria-label", titleText);
+  button.appendChild(svgIcon("x"));
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -2665,9 +3917,15 @@ function focusRectInSource(rect, options = {}) {
     applyZoom();
   }
 
-  const targetX = rect.x * zoomLevel + (rect.w * zoomLevel) / 2 - imageFrame.clientWidth / 2;
+  const scaledWidth = rect.w * zoomLevel;
+  const targetX =
+    scaledWidth > imageFrame.clientWidth - 48
+      ? rect.x * zoomLevel - 80
+      : rect.x * zoomLevel + scaledWidth / 2 - imageFrame.clientWidth / 2;
   let targetY;
-  if (
+  if (options.lineRect) {
+    targetY = (options.lineRect.y + options.lineRect.h / 2) * zoomLevel - imageFrame.clientHeight / 2;
+  } else if (
     typeof options.localLineIndex === "number" &&
     typeof options.localTotalLines === "number" &&
     options.localTotalLines > 0
@@ -2709,9 +3967,10 @@ function followTypingFocus(lineIndex, totalLinesOverride = null) {
       return;
     }
     const local = getLocalLineInfo(lineIndex, idx);
+    const lineBox = getLineBox(lineIndex);
     focusRectInSource(
       sequenceRects[idx],
-      local ? { localLineIndex: local.localIndex, localTotalLines: local.total } : {}
+      lineBox ? { lineRect: lineBox } : local ? { localLineIndex: local.localIndex, localTotalLines: local.total } : {}
     );
     setSelectedAnnotation({ type: "sequence", index: idx });
     setFocusAnnotation({ type: "sequence", index: idx });
@@ -2789,13 +4048,25 @@ function renderBlockList() {
     num.className = "block-cube-num";
     num.textContent = String(index + 1);
 
+    const info = document.createElement("div");
+    info.className = "block-cube-info";
+    const name = document.createElement("span");
+    name.className = "block-cube-name";
+    name.textContent = t("label.blockN", { n: index + 1 });
+    info.appendChild(name);
+    const blockTypeface = getBlockTypeface(index);
+    if (blockTypeface === "blackletter" || blockTypeface === "antiqua") {
+      const typefaceTag = document.createElement("span");
+      typefaceTag.className = "block-cube-typeface";
+      typefaceTag.textContent = t(`typeface.short.${blockTypeface}`);
+      info.appendChild(typefaceTag);
+    }
     const editedCount = getBlockEditedCount(index);
     if (editedCount > 0) {
-      const editedBadge = document.createElement("div");
+      const editedBadge = document.createElement("span");
       editedBadge.className = "block-cube-edited";
-      editedBadge.textContent = `E${editedCount}`;
-      editedBadge.title = `${editedCount} manually edited line(s)`;
-      cube.appendChild(editedBadge);
+      editedBadge.textContent = t("label.editedLines", { count: editedCount });
+      info.appendChild(editedBadge);
     }
 
     const actions = document.createElement("div");
@@ -2803,8 +4074,9 @@ function renderBlockList() {
 
     const up = document.createElement("button");
     up.type = "button";
-    up.textContent = "↑";
-    up.title = "Move up";
+    up.appendChild(svgIcon("up"));
+    up.title = t("btn.moveUp");
+    up.setAttribute("aria-label", up.title);
     up.addEventListener("click", (event) => {
       event.stopPropagation();
       reorderSequenceRects(index, Math.max(0, index - 1));
@@ -2814,8 +4086,9 @@ function renderBlockList() {
 
     const down = document.createElement("button");
     down.type = "button";
-    down.textContent = "↓";
-    down.title = "Move down";
+    down.appendChild(svgIcon("down"));
+    down.title = t("btn.moveDown");
+    down.setAttribute("aria-label", down.title);
     down.addEventListener("click", (event) => {
       event.stopPropagation();
       reorderSequenceRects(index, Math.min(sequenceRects.length - 1, index + 1));
@@ -2825,19 +4098,21 @@ function renderBlockList() {
 
     const del = document.createElement("button");
     del.type = "button";
-    del.textContent = "x";
-    del.title = "Delete block";
+    del.appendChild(svgIcon("x"));
+    del.className = "del";
+    del.title = t("btn.deleteBlock");
+    del.setAttribute("aria-label", del.title);
     del.addEventListener("click", (event) => {
       event.stopPropagation();
       removeAnnotation({ type: "sequence", index }, "Text-order block removed.");
     });
 
-    actions.appendChild(up);
-    actions.appendChild(down);
-    actions.appendChild(del);
+    const move = document.createElement("div");
+    move.className = "btn-pair";
+    move.append(up, down);
+    actions.append(move, del);
 
-    cube.appendChild(num);
-    cube.appendChild(actions);
+    cube.append(num, info, actions);
     blockList.appendChild(cube);
   });
 }
@@ -2878,21 +4153,29 @@ function renderIgnoreList() {
     num.className = "ignore-cube-num";
     num.textContent = String(index + 1);
 
+    const info = document.createElement("div");
+    info.className = "block-cube-info";
+    const name = document.createElement("span");
+    name.className = "block-cube-name";
+    name.textContent = t("label.ignoreN", { n: index + 1 });
+    info.appendChild(name);
+
     const actions = document.createElement("div");
     actions.className = "block-cube-actions";
 
     const del = document.createElement("button");
     del.type = "button";
-    del.textContent = "x";
-    del.title = "Delete ignore block";
+    del.appendChild(svgIcon("x"));
+    del.className = "del";
+    del.title = t("btn.deleteIgnore");
+    del.setAttribute("aria-label", del.title);
     del.addEventListener("click", (event) => {
       event.stopPropagation();
       removeAnnotation({ type: "exclude", index }, "Ignore area removed.");
     });
 
     actions.appendChild(del);
-    cube.appendChild(num);
-    cube.appendChild(actions);
+    cube.append(num, info, actions);
     ignoreList.appendChild(cube);
   });
 }
@@ -2968,7 +4251,7 @@ function renderAnnotations() {
       startAnnotationDrag(event, "resize", { type: "exclude", index });
     });
     box.appendChild(resize);
-    box.appendChild(createDeleteButton({ type: "exclude", index }, "Remove ignore area"));
+    box.appendChild(createDeleteButton({ type: "exclude", index }, t("btn.deleteIgnore")));
 
     annotationLayer.appendChild(box);
   });
@@ -3002,7 +4285,7 @@ function renderAnnotations() {
       startAnnotationDrag(event, "resize", { type: "region", index: 0 });
     });
     box.appendChild(resize);
-    box.appendChild(createDeleteButton({ type: "region", index: 0 }, "Remove text area"));
+    box.appendChild(createDeleteButton({ type: "region", index: 0 }, t("btn.clearRegion")));
 
     annotationLayer.appendChild(box);
   }
@@ -3029,19 +4312,13 @@ function renderAnnotations() {
 
     const label = document.createElement("div");
     label.className = "annotation-seq-label";
-    const editedCount = getBlockEditedCount(index);
-    if (lineModeActive && sourceLines.length > 0) {
-      const range = getLineRangeForBlock(index, sequenceRects.length, sourceLines.length);
-      const stats = getBlockLineStats(index);
-      if (stats && range) {
-        label.textContent = `${index + 1} • R1-${stats.total} (L${range.start}-${range.end})${editedCount > 0 ? ` • E${editedCount}` : ""}`;
-      } else if (range) {
-        label.textContent = `${index + 1} • L${range.start}-${range.end}${editedCount > 0 ? ` • E${editedCount}` : ""}`;
-      } else {
-        label.textContent = `${index + 1}${editedCount > 0 ? ` • E${editedCount}` : ""}`;
-      }
+    const blockLines = lineBlockRefs.reduce((acc, ref, lineIndex) => (ref === index ? acc.concat(lineIndex) : acc), []);
+    if (lineModeActive && blockLines.length) {
+      const approved = blockLines.filter((lineIndex) => lineStatus[lineIndex] === "ok").length;
+      label.textContent = `${index + 1} · ${approved}/${blockLines.length}`;
+      label.title = t("label.reviewProgress", { done: approved, total: blockLines.length });
     } else {
-      label.textContent = `${index + 1}${editedCount > 0 ? ` • E${editedCount}` : ""}`;
+      label.textContent = String(index + 1);
     }
     box.appendChild(label);
 
@@ -3059,7 +4336,7 @@ function renderAnnotations() {
       startAnnotationDrag(event, "resize", { type: "sequence", index });
     });
     box.appendChild(resize);
-    box.appendChild(createDeleteButton({ type: "sequence", index }, "Remove text-order block"));
+    box.appendChild(createDeleteButton({ type: "sequence", index }, t("btn.deleteBlock")));
 
     annotationLayer.appendChild(box);
   });
@@ -3070,14 +4347,53 @@ function renderAnnotations() {
   updateGuideUI();
 }
 
+function refreshToolLabels() {
+  const tools = [
+    [toggleSnipBtn, "snip", "btn.snipTool", "btn.snipOn"],
+    [toggleExcludeBtn, "exclude", "btn.ignoreArea", "btn.ignoreOn"],
+    [toggleRegionBtn, "region", "btn.markWorkArea", "btn.workAreaOn"],
+    [toggleSequenceBtn, "sequence", "btn.textOrderMode", "btn.textOrderOn"],
+  ];
+  tools.forEach(([button, tool, offKey, onKey]) => {
+    if (!button) {
+      return;
+    }
+    const on = activeTool === tool;
+    button.textContent = t(on ? onKey : offKey);
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+}
+
+function setActiveStep(step) {
+  activeStep = clamp(Number(step) || 1, 1, 5);
+  document.body.dataset.step = String(activeStep);
+  const reached = getAutoGuidedStep();
+  stepTabs.forEach((tab) => {
+    const tabStep = Number(tab.dataset.stepTab);
+    const selected = tabStep === activeStep;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    tab.classList.toggle("is-done", tabStep < reached);
+  });
+  stepPanels.forEach((panel) => {
+    panel.hidden = Number(panel.dataset.stepPanel) !== activeStep;
+  });
+  updateGuideUI();
+  if (activeTool !== "none" && activeStep !== 2 && !(activeStep === 1 && activeTool === "snip")) {
+    setActiveTool("none");
+  }
+  if (activeStep === 3 && scanImage.src && !typefaceDetectionPromise && blocksNeedTypefaceDetection()) {
+    detectTypeface();
+  }
+  updateTypefaceUI();
+}
+
 function setActiveTool(nextTool) {
   activeTool = activeTool === nextTool ? "none" : nextTool;
 
   imageFrame.classList.toggle("draw-on", activeTool !== "none");
-  toggleSnipBtn.textContent = activeTool === "snip" ? "Snip: ON" : "Snip Tool";
-  toggleExcludeBtn.textContent = activeTool === "exclude" ? "Ignore Area: ON" : "Ignore Area";
-  toggleRegionBtn.textContent = activeTool === "region" ? "Mark Text Area: ON" : "Mark Text Area";
-  toggleSequenceBtn.textContent = activeTool === "sequence" ? "Text Order: ON" : "Text Order Mode";
+  refreshToolLabels();
 
   if (activeTool === "none") {
     setStatus("Draw mode disabled.");
@@ -3154,6 +4470,8 @@ imageInput.addEventListener("change", async () => {
     scanImage.src = imageSrc;
     scanImage.style.display = "block";
     placeholderText.style.display = "none";
+    typefaceState = null;
+    updateTypefaceUI();
 
     excludeRects = [];
     ocrRegion = null;
@@ -3169,10 +4487,16 @@ imageInput.addEventListener("change", async () => {
     renderAnnotations();
     setActiveTool("none");
 
-    const selectedDocLanguage = await askDocumentLanguage(ocrLangSelect.value || "eng+swe");
+    const selectedDocLanguage = await askDocumentLanguage(
+      isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value || "eng+swe"
+    );
     ocrLangSelect.value = selectedDocLanguage;
     setStatus(`Loaded source: ${currentImageName}. OCR language: ${selectedDocLanguage}`);
+    setActiveStep(2);
     scheduleSave();
+    // Classify the typeface in the background; it preselects the OCR language.
+    typefaceState = { detected: "unknown", choice: "auto", subclass: "", baseLanguage: selectedDocLanguage, samples: [] };
+    detectTypeface();
   } catch (error) {
     setStatus(`Failed to load file: ${error.message}`);
   }
@@ -3456,8 +4780,15 @@ runOcrBtn.addEventListener("click", async () => {
   ocrProgress.value = 0;
 
   try {
+    if (typefaceDetectionPromise) {
+      setStatus(t("typeface.waiting"));
+      await typefaceDetectionPromise;
+    }
     const language = ocrLangSelect.value || "eng+swe";
     const psmMode = psmSelect.value || "4";
+    // Fraktur models must not be swapped for roman-only profiles by the
+    // sanity and quality retries below.
+    const frakturLanguage = isFrakturLanguage(language);
 
     if (autoDeskewToggle.checked) {
       const probeRect = pickDeskewProbeRect();
@@ -3549,7 +4880,7 @@ runOcrBtn.addEventListener("click", async () => {
     pendingLineModeInit = localPending;
 
     let sanity = getSanityScore(extracted, language);
-    if (extracted && sanity < 34 && language !== "eng+swe") {
+    if (extracted && sanity < 34 && language !== "eng+swe" && !frakturLanguage) {
       setStatus("Low language sanity detected. Retrying OCR with English + Swedish profile...");
       const retry = await extractWithLanguage("eng+swe");
       const retrySanity = getSanityScore(retry.extractedText, "eng+swe");
@@ -3561,7 +4892,7 @@ runOcrBtn.addEventListener("click", async () => {
       }
     }
 
-    if (OCR_QUALITY_FIRST && extracted && language.includes("swe")) {
+    if (OCR_QUALITY_FIRST && extracted && language.includes("swe") && !frakturLanguage) {
       setStatus("Quality mode: validating Swedish OCR profile...");
       const sweRetry = await extractWithLanguage("swe");
 
@@ -3658,16 +4989,22 @@ runOcrBtn.addEventListener("click", async () => {
       tips,
       preAnalysis,
       recoveryUsed,
-      qualityMode: OCR_QUALITY_FIRST,
+      qualityMode: OCR_QUALITY_FIRST && !frakturLanguage,
+      typeface: getEffectiveTypeface(),
+      script: getTypefaceScript(),
     });
 
     if (!extracted) {
       setStatus("No text detected. Try Text Order Mode, lower threshold, or disable Auto OCR Prep.");
     } else {
       transcriptArea.value = extracted;
+      textSource = { kind: "ocr", engine: `Tesseract.js · ${language}`, createdAt: new Date().toISOString() };
+      renderTextSourceNote();
       ocrProgress.value = 1;
       setStatus("OCR complete. You can now edit manually.");
       enterLineMode();
+      setActiveStep(4);
+      lineEditArea.focus();
       scheduleSave();
     }
   } catch (error) {
@@ -3739,6 +5076,37 @@ toggleLineModeBtn.addEventListener("click", () => {
 
 prevLineBtn.addEventListener("click", goToPrevLine);
 nextLineBtn.addEventListener("click", goToNextLine);
+approveLineBtn.addEventListener("click", () => {
+  approveCurrentLine();
+  lineEditArea.focus();
+});
+rejectLineBtn.addEventListener("click", toggleRejectCurrentLine);
+
+stepTabs.forEach((tab) => {
+  tab.addEventListener("click", () => setActiveStep(Number(tab.dataset.stepTab)));
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
+      return;
+    }
+    event.preventDefault();
+    const next = clamp(activeStep + (event.key === "ArrowRight" ? 1 : -1), 1, 5);
+    setActiveStep(next);
+    stepTabs[next - 1].focus();
+  });
+});
+
+langSvBtn.addEventListener("click", () => setUiLanguage("sv"));
+langEnBtn.addEventListener("click", () => setUiLanguage("en"));
+
+// Menus are <details>: close them after an action and when clicking elsewhere.
+document.addEventListener("click", (event) => {
+  document.querySelectorAll("details.menu[open]").forEach((menu) => {
+    const clickedButtonInside = menu.contains(event.target) && event.target.closest(".menu-panel button");
+    if (!menu.contains(event.target) || clickedButtonInside) {
+      menu.removeAttribute("open");
+    }
+  });
+});
 
 saveNextLineBtn.addEventListener("click", () => {
   saveCurrentLineEdit();
@@ -3803,6 +5171,15 @@ if (toggleSubheadingBtn) {
 
 lineEditArea.addEventListener("input", scheduleSave);
 lineEditArea.addEventListener("input", () => {
+  // Editing an approved line takes the approval back.
+  if (lineModeActive && lineStatus[currentLineIndex] === "ok") {
+    lineStatus[currentLineIndex] = "todo";
+    if (lineStatusIndicator) {
+      lineStatusIndicator.textContent = t("status.todo");
+      lineStatusIndicator.className = "line-status-indicator todo";
+    }
+    updateReviewProgress();
+  }
   if (/\r|\n/.test(lineEditArea.value)) {
     lineEditArea.value = lineEditArea.value.replace(/\r?\n+/g, " ").replace(/\s{2,}/g, " ");
   }
@@ -3825,10 +5202,7 @@ lineEditArea.addEventListener("keydown", (event) => {
   }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    saveCurrentLineEdit();
-    buildTranscriptFromLines();
-    goToNextLine();
-    setStatus("Saved current line.");
+    approveCurrentLine();
   }
 });
 transcriptArea.addEventListener("input", () => {
@@ -3843,7 +5217,63 @@ transcriptArea.addEventListener("keyup", () => {
 });
 apiKeyInput.addEventListener("input", saveApiKey);
 modelInput.addEventListener("input", scheduleSave);
-ocrLangSelect.addEventListener("change", scheduleSave);
+ocrLangSelect.addEventListener("change", () => {
+  // A roman-language choice becomes the fallback used when the typeface is antiqua.
+  if (typefaceState && !isFrakturLanguage(ocrLangSelect.value)) {
+    typefaceState.baseLanguage = ocrLangSelect.value;
+  }
+  scheduleSave();
+});
+if (typefaceSelect) {
+  typefaceSelect.addEventListener("change", () => {
+    if (!typefaceState) {
+      typefaceState = {
+        detected: "unknown",
+        choice: "auto",
+        baseLanguage: isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value,
+        samples: [],
+      };
+    }
+    typefaceState.choice = typefaceSelect.value || "auto";
+    reconcileTypefaceSubclass();
+    applyTypefaceLanguage();
+    updateTypefaceUI();
+    setOcrReport(ocrRunReport);
+    scheduleSave();
+  });
+}
+if (typefaceSubclassSelect) {
+  typefaceSubclassSelect.addEventListener("change", () => {
+    if (!typefaceState) {
+      typefaceState = {
+        detected: "unknown",
+        choice: "auto",
+        baseLanguage: isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value,
+        samples: [],
+      };
+    }
+    typefaceState.subclass = typefaceSubclassSelect.value || "";
+    // A subclass implies its level-1 family unless the page is mixed.
+    const subclass = getTypefaceSubclass();
+    const effective = getEffectiveTypeface();
+    if (subclass && effective !== "mixed" && subclass.family !== effective) {
+      typefaceState.choice = subclass.family;
+      applyTypefaceLanguage();
+    }
+    updateTypefaceUI();
+    setOcrReport(ocrRunReport);
+    scheduleSave();
+  });
+}
+if (detectTypefaceBtn) {
+  detectTypefaceBtn.addEventListener("click", () => {
+    if (!scanImage.src) {
+      setStatus("Load an image or PDF first.");
+      return;
+    }
+    detectTypeface();
+  });
+}
 psmSelect.addEventListener("change", scheduleSave);
 autoPrepToggle.addEventListener("change", scheduleSave);
 ocrUseVisualToolsToggle.addEventListener("change", scheduleSave);
@@ -3920,27 +5350,25 @@ if (editorSettingsModal) {
   });
 }
 
+// The guide coaches the step that is open in the tabs. "Next" does the step's
+// main action where one exists (open a file, run OCR), otherwise moves on.
 guidePrevBtn.addEventListener("click", () => {
-  guidedStep = clamp(guidedStep - 1, 1, 5);
-  updateGuideUI();
+  setActiveStep(activeStep - 1);
 });
 
 guideNextBtn.addEventListener("click", () => {
-  if (guidedStep === 1) {
+  if (activeStep === 1 && !scanImage.src) {
     imageInput.click();
-  } else if (guidedStep === 2) {
-    setActiveTool("exclude");
-  } else if (guidedStep === 3) {
-    setActiveTool("sequence");
-  } else if (guidedStep === 4) {
-    runOcrBtn.click();
-  } else if (guidedStep === 5) {
-    if (!lineModeActive && transcriptArea.value.trim()) {
-      enterLineMode();
-    }
+    return;
   }
-  guidedStep = clamp(guidedStep + 1, 1, 5);
-  updateGuideUI();
+  if (activeStep === 3 && !transcriptArea.value.trim()) {
+    runOcrBtn.click();
+    return;
+  }
+  if (activeStep === 4 && !lineModeActive && transcriptArea.value.trim()) {
+    enterLineMode();
+  }
+  setActiveStep(activeStep + 1);
 });
 
 projectNameInput.addEventListener("input", scheduleSave);
@@ -4000,13 +5428,204 @@ importProjectInput.addEventListener("change", async () => {
   }
 });
 
+// ---------- Text from elsewhere: PAGE XML (e.g. a Transkribus export) ----------
+
+function renderTextSourceNote() {
+  if (!textSourceNote) {
+    return;
+  }
+  if (!textSource) {
+    textSourceNote.hidden = true;
+    return;
+  }
+  textSourceNote.hidden = false;
+  textSourceEngine.textContent = textSource.engine || t("source.unknownEngine");
+  textSourceFile.textContent = textSource.fileName ? `(${textSource.fileName})` : "";
+  textSourceNotes.innerHTML = "";
+  (Array.isArray(textSource.notes) ? textSource.notes : []).forEach((note) => {
+    const li = document.createElement("li");
+    const vars = note.vars || {};
+    const singular = `${note.key}.one`;
+    const hasSingular = Boolean((translations[currentUiLanguage] || {})[singular] || translations.en[singular]);
+    li.textContent = t(vars.count === 1 && hasSingular ? singular : note.key, vars);
+    textSourceNotes.appendChild(li);
+  });
+}
+
+// Compare image names without folder, extension, case or our "(page 1)" suffix.
+function imageNameStem(name) {
+  return String(name || "")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/\s*\(page \d+\)$/i, "")
+    .replace(/\.[^.]+$/, "")
+    .trim()
+    .toLowerCase();
+}
+
+function scaleBox(box, sx, sy) {
+  if (!box) {
+    return null;
+  }
+  const maxX = scanImage.naturalWidth;
+  const maxY = scanImage.naturalHeight;
+  const x = clamp(Math.round(box.x * sx), 0, maxX);
+  const y = clamp(Math.round(box.y * sy), 0, maxY);
+  const w = clamp(Math.round(box.w * sx), 0, maxX - x);
+  const h = clamp(Math.round(box.h * sy), 0, maxY - y);
+  return { x, y, w, h };
+}
+
+function applyPageXmlImport(parsed, fileName) {
+  const imageWidth = scanImage.naturalWidth;
+  const imageHeight = scanImage.naturalHeight;
+  const notes = [];
+  let sx = 1;
+  let sy = 1;
+  if (parsed.image.width && parsed.image.height) {
+    if (parsed.image.width !== imageWidth || parsed.image.height !== imageHeight) {
+      sx = imageWidth / parsed.image.width;
+      sy = imageHeight / parsed.image.height;
+      notes.push({
+        key: "pagexml.note.size",
+        vars: { pw: parsed.image.width, ph: parsed.image.height, iw: imageWidth, ih: imageHeight },
+      });
+      if (Math.abs(sx - sy) / Math.max(sx, sy) > 0.01) {
+        notes.push({ key: "pagexml.note.aspect" });
+      }
+    }
+  } else {
+    notes.push({ key: "pagexml.note.noSize" });
+  }
+  if (parsed.image.filename && currentImageName && imageNameStem(parsed.image.filename) !== imageNameStem(currentImageName)) {
+    notes.push({ key: "pagexml.note.filename", vars: { expected: parsed.image.filename, loaded: currentImageName } });
+  }
+  parsed.warnings.forEach((warning) => {
+    notes.push({ key: `pagexml.note.${warning.code}`, vars: { count: warning.count } });
+  });
+
+  const nextRects = [];
+  const lines = [];
+  const kinds = [];
+  const blockRefs = [];
+  const geometry = [];
+  parsed.regions.forEach((region) => {
+    if (!region.lines.length) {
+      return;
+    }
+    const regionBox = scaleBox(region.bbox, sx, sy);
+    let blockIndex = null;
+    if (regionBox && regionBox.w > 0 && regionBox.h > 0) {
+      nextRects.push(regionBox);
+      blockIndex = nextRects.length - 1;
+    }
+    region.lines.forEach((line) => {
+      // The text is used exactly as the PAGE file gives it: no trimming or normalising.
+      lines.push(line.text);
+      const isHeading = region.type === "heading" || line.structureType === "heading";
+      kinds.push(isHeading ? "heading" : "normal");
+      blockRefs.push(blockIndex);
+      geometry.push({
+        id: line.id,
+        regionId: region.id,
+        coords: line.coords ? line.coords.raw : null,
+        baseline: line.baseline ? line.baseline.raw : null,
+        bbox: scaleBox(line.bbox, sx, sy),
+      });
+    });
+  });
+
+  sequenceRects = nextRects;
+  sourceLines = lines;
+  editedLines = [...lines];
+  lineKinds = kinds;
+  lineBlockRefs = blockRefs;
+  lineStatus = lines.map(() => "todo");
+  lineGeometry = geometry;
+  textSource = {
+    kind: "page-xml",
+    engine: parsed.engine.label || "",
+    creator: parsed.engine.creator || "",
+    modelId: parsed.engine.modelId || null,
+    fileName,
+    imageFilename: parsed.image.filename || "",
+    pageWidth: parsed.image.width,
+    pageHeight: parsed.image.height,
+    scaleX: sx,
+    scaleY: sy,
+    pageXmlVersion: parsed.version,
+    readingOrder: parsed.readingOrderSource,
+    importedAt: new Date().toISOString(),
+    notes,
+  };
+
+  pendingLineModeInit = null;
+  selectedAnnotation = null;
+  currentLineIndex = 0;
+  lastApprovedIndex = -1;
+  setOcrReport(null);
+  buildTranscriptFromLines();
+  lineModeActive = true;
+  openLineMode();
+  renderAnnotations();
+  renderTextSourceNote();
+  renderLineMode();
+  setActiveStep(4);
+  setStatus(
+    t("pagexml.done", {
+      lines: lines.length,
+      blocks: nextRects.length,
+      engine: textSource.engine || t("source.unknownEngine"),
+    })
+  );
+  scheduleSave();
+  lineEditArea.focus();
+}
+
+async function importPageXmlFile(file) {
+  if (!scanImage.src || !scanImage.naturalWidth) {
+    setStatus(t("pagexml.needImage"));
+    return;
+  }
+  let parsed;
+  try {
+    parsed = window.PageXml.parse(await file.text());
+  } catch (error) {
+    const reason = error && error.code ? t(`pagexml.err.${error.code}`) : error.message;
+    setStatus(t("pagexml.failed", { reason }));
+    return;
+  }
+  if (!parsed.lineCount) {
+    setStatus(t("pagexml.noLines"));
+    return;
+  }
+  const hasWork = sourceLines.length > 0 || sequenceRects.length > 0;
+  if (hasWork && !window.confirm(t("confirm.importPageXml"))) {
+    return;
+  }
+  applyPageXmlImport(parsed, file.name);
+}
+
+if (importPageXmlBtn && pageXmlInput) {
+  importPageXmlBtn.addEventListener("click", () => {
+    pageXmlInput.click();
+  });
+  pageXmlInput.addEventListener("change", async () => {
+    const file = pageXmlInput.files?.[0];
+    pageXmlInput.value = "";
+    if (file) {
+      await importPageXmlFile(file);
+    }
+  });
+}
+
 downloadTxtBtn.addEventListener("click", exportTxt);
 downloadMdBtn.addEventListener("click", exportMd);
 downloadDocBtn.addEventListener("click", exportDoc);
 downloadPdfBtn.addEventListener("click", exportPdf);
 
 clearBtn.addEventListener("click", () => {
-  if (!window.confirm("Are you sure about this? This will clear current content from the workspace.")) {
+  if (!window.confirm(t("confirm.clear"))) {
     return;
   }
   transcriptArea.value = "";
@@ -4014,7 +5633,11 @@ clearBtn.addEventListener("click", () => {
   sourceLines = [];
   editedLines = [];
   lineKinds = [];
+  lineStatus = [];
   lineBlockRefs = [];
+  lineGeometry = [];
+  textSource = null;
+  renderTextSourceNote();
   currentLineIndex = 0;
   clipsContainer.innerHTML = "";
   clipCount = 0;
@@ -4097,10 +5720,7 @@ document.addEventListener("keydown", (event) => {
   // preventDefault); handling it here too would skip a line.
   if (event.ctrlKey && event.key === "Enter" && !event.defaultPrevented) {
     event.preventDefault();
-    saveCurrentLineEdit();
-    buildTranscriptFromLines();
-    goToNextLine();
-    setStatus("Saved current line.");
+    approveCurrentLine();
   }
 });
 
@@ -4125,8 +5745,9 @@ refreshProjectSelect();
 const rememberedProject = localStorage.getItem(ACTIVE_PROJECT_KEY);
 if (rememberedProject) {
   loadProjectByName(rememberedProject);
-} else if (projectNameInput && !projectNameInput.value.trim()) {
-  projectNameInput.value = "Untitled Project";
+}
+if (projectNameInput && (!projectNameInput.value.trim() || projectNameInput.value === "Untitled Project")) {
+  projectNameInput.value = t("label.untitled");
 }
 if (DEFAULT_LINE_MODE && !lineModeActive && splitLines(transcriptArea.value).length > 0) {
   enterLineMode();
@@ -4134,10 +5755,15 @@ if (DEFAULT_LINE_MODE && !lineModeActive && splitLines(transcriptArea.value).len
 applyImageFilters();
 applyI18n();
 applySimpleModeUI();
-setActiveTool("none");
+refreshToolLabels();
 updateActiveBlockIndicator();
 updateGuideUI();
 setOcrReport(ocrRunReport);
+updateReviewProgress();
+setActiveStep(lineModeActive || transcriptArea.value.trim() ? 4 : Math.min(getAutoGuidedStep(), 3));
+if (statusText.textContent === "Klar.") {
+  setStatus("Ready.");
+}
 
 if (!uiProfile.configured) {
   openSetupModal();

@@ -1,0 +1,52 @@
+/* Self-hosted so the desktop app renders its own type offline. Source: Google Fonts.
+   Character coverage checked for ſ, ꝛ, ꝰ, å/ä/ö/æ and the combining marks U+0300–0308, U+030A, U+0364–0366, ⸗. */
+
+/* Noto Sans Mono – latin-ext (SIL Open Font License 1.1) */
+@font-face {
+  font-family: 'Noto Sans Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(noto-sans-mono-latin-ext.woff2) format('woff2');
+}
+
+/* Noto Sans Mono – latin (SIL Open Font License 1.1) */
+@font-face {
+  font-family: 'Noto Sans Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(noto-sans-mono-latin.woff2) format('woff2');
+}
+
+/* Public Sans – latin-ext (SIL Open Font License 1.1) */
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url(public-sans-latin-ext.woff2) format('woff2');
+}
+
+/* Public Sans – latin (SIL Open Font License 1.1) */
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url(public-sans-latin.woff2) format('woff2');
+}
+
+/* Noto Sans Mono – supplement: combining ring above, combining small e/o/u above
+   (old umlauts in Fraktur), double oblique hyphen ⸗ (SIL Open Font License 1.1) */
+@font-face {
+  font-family: 'Noto Sans Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(noto-sans-mono-supplement.woff2) format('woff2');
+  unicode-range: U+030A, U+0364-0366, U+2E17;
+}

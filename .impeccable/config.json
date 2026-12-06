@@ -1,0 +1,46 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [
+      ".impeccable/mocks/decision/**"
+    ],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/challenger-edition.html"
+        ],
+        "createdAt": "2026-12-06T19:10:03.314Z",
+        "reason": "Claude: catalog world rw-centre-rail-reference-setting specifies unbleached bone ground; card states the cream risk to the user"
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-06T19:17:56.319Z",
+        "reason": "Claude: #scanImage is the runtime scan viewer; src is set by app.js on load and the element is display:none until then"
+      },
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-06T19:29:47.358Z",
+        "reason": "Claude: diagonal hatch marks red Ignore areas on the scan (proofreader's delete hatch); it carries meaning, not decoration"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-06T19:29:47.466Z",
+        "reason": "Claude: Operate surface; h1-h3 are compact chrome labels (app name, pane titles), the galley text is the content; a 1.25 step would bloat the toolbar"
+      }
+    ]
+  }
+}

@@ -4,3 +4,7 @@ electron/dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local tool state
+.claude/settings.local.json
+.impeccable/hook.cache.json

@@ -23,6 +23,11 @@ A browser-based transcription tool for old scanned newspapers with side-by-side 
 ## Supported Import Formats
 - Image: `.jpg`, `.jpeg`, `.gif`, `.png`
 - Document: `.pdf` (first page is rendered for OCR and snipping)
+- Recognised text: PAGE XML (2010, 2013, 2017, 2019), e.g. a Transkribus export. In step 3 choose
+  "Importera PAGE XML" after loading the page image. Each TextRegion becomes a reading-order block and each
+  TextLine a galley line, in ReadingOrder order. Text is kept exactly as written (ſ, ꝛ, combining marks are
+  never normalised); line Coords and Baseline are stored with the project for later ground-truth export, and the
+  engine that produced the text (e.g. "Transkribus · SWE Fraktur v1.9.2") is recorded as the text source.
 
 ## Supported Export Formats
 - `.txt`
@@ -128,6 +133,9 @@ Important behavior:
    - `python -m http.server 8000`
 3. Open:
    - `http://localhost:8000`
+
+Parser test: with the server running, open `http://localhost:8000/tests/page-xml.test.html`. It reads the
+synthetic fixture in `tests/fixtures/` (hand-written text and coordinates, not a real export).
 
 ## Notes
 - OCR quality depends on scan quality and preprocessing (de-skew, contrast, denoise).
