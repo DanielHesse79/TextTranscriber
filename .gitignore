@@ -8,3 +8,7 @@ Thumbs.db
 # Local tool state
 .claude/settings.local.json
 .impeccable/hook.cache.json
+
+# Local Tesseract language data (see README: Local OCR engines)
+tessdata/*.traineddata
+__pycache__/

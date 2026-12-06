@@ -4,7 +4,11 @@
     {
       "name": "transcriber",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8791"],
+      "runtimeArgs": [
+        "server.py",
+        "--port",
+        "8791"
+      ],
       "port": 8791,
       "autoPort": false
     }

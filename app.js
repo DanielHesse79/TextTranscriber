@@ -49,6 +49,7 @@ const detectTypefaceBtn = document.getElementById("detectTypefaceBtn");
 const autoPrepToggle = document.getElementById("autoPrepToggle");
 const ocrUseVisualToolsToggle = document.getElementById("ocrUseVisualToolsToggle");
 const autoDeskewToggle = document.getElementById("autoDeskewToggle");
+const ocrEngineSelect = document.getElementById("ocrEngineSelect");
 const deskewAngleRange = document.getElementById("deskewAngleRange");
 const deskewAngleLabel = document.getElementById("deskewAngleLabel");
 const autoStraightenBtn = document.getElementById("autoStraightenBtn");
@@ -326,6 +327,12 @@ const translations = {
     "label.blockN": "Block {n}",
     "label.ignoreN": "Area {n}",
     "label.lineN": "Line {n}",
+    "tool.ocrEngine": "Engine",
+    "engine.glm": "GLM-OCR (Ollama)",
+    "engine.tesseractLocal": "Tesseract (installed)",
+    "engine.tesseractBrowser": "Tesseract in the browser",
+    "engine.missing": "not found",
+    "engine.needServer": "start server.py",
     "galley.colLine": "Line",
     "galley.colText": "Text",
     "galley.colMargin": "Margin",
@@ -547,6 +554,12 @@ const translations = {
     "label.blockN": "Block {n}",
     "label.ignoreN": "Område {n}",
     "label.lineN": "Rad {n}",
+    "tool.ocrEngine": "Motor",
+    "engine.glm": "GLM-OCR (Ollama)",
+    "engine.tesseractLocal": "Tesseract (installerad)",
+    "engine.tesseractBrowser": "Tesseract i webbläsaren",
+    "engine.missing": "hittades inte",
+    "engine.needServer": "starta server.py",
     "galley.colLine": "Rad",
     "galley.colText": "Text",
     "galley.colMargin": "Marginal",
@@ -755,6 +768,11 @@ const STATUS_SV_PATTERNS = [
   [/^Detected straighten angle: (.*)\. This is applied during OCR\.$/, "Hittad vinkel: $1. Den används vid OCR."],
   [/^Page straightened by (.*)\.$/, "Sidan är upprätad med $1."],
   [/^Page is already straight\.$/, "Sidan är redan rak."],
+  [/^GLM-OCR block (\d+)\/(\d+)\.\.\.$/, "GLM-OCR block $1/$2 …"],
+  [/^GLM-OCR page\.\.\.$/, "GLM-OCR läser sidan …"],
+  [/^Placing lines with Tesseract (\d+)\/(\d+)\.\.\.$/, "Tesseract placerar raderna $1/$2 …"],
+  [/^GLM-OCR complete: (\d+) lines, (\d+) placed on the scan\.$/, "GLM-OCR klar: $1 rader, $2 placerade på skanningen."],
+  [/^Local engine failed: (.*)$/, "Den lokala motorn misslyckades: $1"],
   [/^Straightening page\.\.\.$/, "Rätar upp sidan …"],
   [/^Rotation reset\.$/, "Vridningen är återställd."],
   [/^OCR straighten angle: (.*)$/, "OCR-vinkel: $1"],
@@ -915,6 +933,7 @@ function applyI18n() {
   if (lineEditArea) lineEditArea.placeholder = t("placeholder.lineEditor");
   updateTypefaceUI();
   renderTextSourceNote();
+  updateEngineOptions();
 }
 
 function clamp(value, min, max) {
@@ -1474,6 +1493,11 @@ function formatTypefaceReport() {
 }
 
 async function createTypefaceWorker(lang) {
+  if (localTesseractHas(lang)) {
+    const local = createLocalTesseractWorker(lang);
+    await local.setParameters({ tessedit_pageseg_mode: 3 });
+    return local;
+  }
   const worker = await window.Tesseract.createWorker(lang, 1);
   await worker.setParameters({ tessedit_pageseg_mode: 3 });
   return worker;
@@ -1634,9 +1658,14 @@ function applyImageFilters() {
   scanImage.style.filter = getCssFilterString();
 }
 
+let zoomSettleTimer = null;
+
 function applyZoom() {
   scanImage.style.transform = `scale(${zoomLevel})`;
   renderAnnotations();
+  // The zoom is animated; boxes and the reading band are measured again once it has settled.
+  clearTimeout(zoomSettleTimer);
+  zoomSettleTimer = setTimeout(renderAnnotations, 220);
 }
 
 function scheduleSave() {
@@ -1670,6 +1699,7 @@ function getAppState() {
     ocrRegion,
     sequenceRects,
     ocrLanguage: ocrLangSelect.value,
+    ocrEngine: ocrEngineSelect ? ocrEngineSelect.value : "",
     psmMode: psmSelect.value,
     autoPrep: autoPrepToggle.checked,
     ocrUseVisualTools: ocrUseVisualToolsToggle.checked,
@@ -1717,6 +1747,10 @@ function applyAppState(state) {
   }
 
   ocrLangSelect.value = state.ocrLanguage || "eng+swe";
+  if (ocrEngineSelect && state.ocrEngine) {
+    ocrEngineSelect.dataset.saved = state.ocrEngine;
+    updateEngineOptions();
+  }
   if (!ocrLangSelect.value) {
     ocrLangSelect.value = "eng+swe";
   }
@@ -2526,7 +2560,9 @@ function enterLineMode() {
     lineKinds = [...pendingLineModeInit.kinds];
     lineBlockRefs = [...pendingLineModeInit.blockRefs];
     lineStatus = sourceLines.map(() => "todo");
-    lineGeometry = [];
+    lineGeometry = Array.isArray(pendingLineModeInit.geometry) && pendingLineModeInit.geometry.length === sourceLines.length
+      ? [...pendingLineModeInit.geometry]
+      : [];
     currentLineIndex = 0;
     pendingLineModeInit = null;
   } else {
@@ -2914,7 +2950,7 @@ async function renderPdfFirstPage(file) {
     throw new Error("PDF library is not loaded.");
   }
 
-  window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.worker.min.js";
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", document.baseURI).href;
 
   const bytes = await file.arrayBuffer();
   const loadingTask = window.pdfjsLib.getDocument({ data: bytes });
@@ -3652,6 +3688,294 @@ function getExtractionQualityScore(extractedText, blockReports, languageHint) {
   return sanity * 1.8 + avgConf * 0.9 + Math.min(400, len) * 0.12 + sweBonus;
 }
 
+// ---------- Local OCR engines (server.py) ----------
+// When the app is served by server.py, the installed Tesseract and GLM-OCR in
+// Ollama are used through /api/*. Served any other way, only Tesseract in the
+// browser is available.
+
+let localEngines = null;
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `HTTP ${response.status}`);
+  }
+  return data;
+}
+
+async function probeLocalEngines() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const response = await fetch("api/engines", { signal: controller.signal, cache: "no-store" });
+    clearTimeout(timer);
+    localEngines = response.ok ? await response.json() : null;
+  } catch {
+    localEngines = null;
+  }
+  updateEngineOptions();
+  return localEngines;
+}
+
+function localTesseractHas(language) {
+  const langs = localEngines?.tesseract?.available ? localEngines.tesseract.languages || [] : [];
+  return String(language || "").split("+").every((code) => langs.includes(code));
+}
+
+function isEngineAvailable(engine) {
+  if (engine === "glm") return Boolean(localEngines?.glm?.available);
+  if (engine === "tesseract-local") return Boolean(localEngines?.tesseract?.available);
+  return Boolean(window.Tesseract); // loads from the internet; missing when offline
+}
+
+function updateEngineOptions() {
+  if (!ocrEngineSelect) {
+    return;
+  }
+  Array.from(ocrEngineSelect.options).forEach((option) => {
+    const key = option.value === "glm" ? "engine.glm" : option.value === "tesseract-local" ? "engine.tesseractLocal" : "engine.tesseractBrowser";
+    const available = isEngineAvailable(option.value);
+    option.disabled = !available;
+    option.textContent = available ? t(key) : `${t(key)}: ${localEngines ? t("engine.missing") : t("engine.needServer")}`;
+  });
+  // An explicit choice wins when that engine is there; otherwise the best one found.
+  const wanted = ocrEngineSelect.dataset.saved;
+  if (wanted && isEngineAvailable(wanted)) {
+    ocrEngineSelect.value = wanted;
+  } else {
+    ocrEngineSelect.value = ["glm", "tesseract-local", "tesseract-browser"].find(isEngineAvailable);
+  }
+}
+
+function getSelectedEngine() {
+  const engine = ocrEngineSelect?.value || "tesseract-browser";
+  return isEngineAvailable(engine) ? engine : "tesseract-browser";
+}
+
+// The installed Tesseract behind the same small interface the browser worker has,
+// so the existing variant and quality logic runs unchanged.
+function createLocalTesseractWorker(language) {
+  let psm = 4;
+  return {
+    local: true,
+    async setParameters(params) {
+      if (params && params.tessedit_pageseg_mode !== undefined) {
+        psm = Number(params.tessedit_pageseg_mode) || psm;
+      }
+    },
+    async recognize(canvas) {
+      const data = await postJson("api/tesseract", { image: canvas.toDataURL("image/png"), lang: language, psm });
+      return { data };
+    },
+    async terminate() {},
+  };
+}
+
+// Crop for an engine: the unprocessed page with ignore areas painted out,
+// enlarged when small so the engines get enough pixels per letter.
+function buildEngineCrop(rect) {
+  const canvas = buildRawOcrCanvas(rect);
+  const scale = canvas.width < 1400 ? Math.min(3, 1800 / Math.max(1, canvas.width)) : 1;
+  if (scale <= 1.05) {
+    return { canvas, scale: 1 };
+  }
+  const big = document.createElement("canvas");
+  big.width = Math.round(canvas.width * scale);
+  big.height = Math.round(canvas.height * scale);
+  const ctx = big.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(canvas, 0, 0, big.width, big.height);
+  return { canvas: big, scale };
+}
+
+// GLM-OCR answers in light Markdown; keep the words exactly, drop the markup.
+function cleanGlmLines(text) {
+  return String(text || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter((line) => !/^\s*```/.test(line))
+    .map((line) => line.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\s+$/g, ""))
+    .map((line) => {
+      const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (!heading) return line;
+      return `${heading[1].length <= 2 ? "##" : "###"} ${heading[2]}`;
+    })
+    .filter((line) => line.trim().length > 0);
+}
+
+function bigramSet(text) {
+  const s = ` ${String(text || "").toLowerCase().replace(/ſ/g, "s").replace(/\s+/g, " ").trim()} `;
+  const grams = new Map();
+  for (let i = 0; i < s.length - 1; i += 1) {
+    const g = s.slice(i, i + 2);
+    grams.set(g, (grams.get(g) || 0) + 1);
+  }
+  return { grams, size: Math.max(1, s.length - 1) };
+}
+
+function lineSimilarity(a, b) {
+  let common = 0;
+  a.grams.forEach((count, gram) => {
+    common += Math.min(count, b.grams.get(gram) || 0);
+  });
+  return (2 * common) / (a.size + b.size);
+}
+
+// Match GLM-OCR's lines to Tesseract's line boxes in reading order (dynamic
+// programming, as in Palmemordet's wpu-merge): similar lines become anchors,
+// lines in between keep their order; an unmatched GLM line gets no box.
+function alignLinesToBoxes(glmLines, tessLines) {
+  const n = glmLines.length;
+  const m = tessLines.length;
+  const a = glmLines.map(bigramSet);
+  const b = tessLines.map((line) => bigramSet(line.text));
+  const score = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+  const move = Array.from({ length: n + 1 }, () => new Uint8Array(m + 1));
+  for (let i = 1; i <= n; i += 1) move[i][0] = 1;
+  for (let j = 1; j <= m; j += 1) move[0][j] = 2;
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const sim = lineSimilarity(a[i - 1], b[j - 1]);
+      const diag = score[i - 1][j - 1] + (sim >= 0.25 ? sim : -0.5);
+      const up = score[i - 1][j];
+      const left = score[i][j - 1];
+      if (diag >= up && diag >= left) {
+        score[i][j] = diag;
+        move[i][j] = 0;
+      } else if (up >= left) {
+        score[i][j] = up;
+        move[i][j] = 1;
+      } else {
+        score[i][j] = left;
+        move[i][j] = 2;
+      }
+    }
+  }
+  const boxes = new Array(n).fill(null);
+  let i = n;
+  let j = m;
+  while (i > 0 && j > 0) {
+    if (move[i][j] === 0) {
+      if (lineSimilarity(a[i - 1], b[j - 1]) >= 0.25) boxes[i - 1] = tessLines[j - 1].bbox;
+      i -= 1;
+      j -= 1;
+    } else if (move[i][j] === 1) {
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  return boxes;
+}
+
+// Lines GLM-OCR read but Tesseract did not match lie between two placed lines
+// of the same column: share that gap out in order.
+function fillBoxGaps(boxes) {
+  const out = [...boxes];
+  let i = 0;
+  while (i < out.length) {
+    if (out[i]) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < out.length && !out[j]) j += 1;
+    const prev = out[i - 1];
+    const next = out[j];
+    const count = j - i;
+    if (prev && next && next.y0 > prev.y1 && Math.abs(prev.x0 - next.x0) < (prev.x1 - prev.x0) * 0.5) {
+      const step = (next.y0 - prev.y1) / count;
+      for (let k = 0; k < count; k += 1) {
+        out[i + k] = {
+          x0: Math.min(prev.x0, next.x0),
+          x1: Math.max(prev.x1, next.x1),
+          y0: Math.round(prev.y1 + step * k),
+          y1: Math.round(prev.y1 + step * (k + 1)),
+          estimated: true,
+        };
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
+async function extractWithGlm(lang) {
+  const regions = sequenceRects.length
+    ? sequenceRects.map((rect, index) => ({ rect, block: index }))
+    : [{ rect: ocrRegion || null, block: null }];
+  const positionLang = String(lang || "").split("+").filter((code) => localTesseractHas(code)).join("+");
+  // A whole page needs Tesseract's own column finding (psm 3); a marked block is one column (psm 6).
+  const psm = sequenceRects.length ? 6 : 3;
+  const pending = { lines: [], edited: [], kinds: [], blockRefs: [], geometry: [] };
+  const parts = [];
+  const blockReports = [];
+  let placed = 0;
+  for (let r = 0; r < regions.length; r += 1) {
+    const { rect, block } = regions[r];
+    setStatus(regions.length > 1 ? `GLM-OCR block ${r + 1}/${regions.length}...` : "GLM-OCR page...");
+    const { canvas, scale } = buildEngineCrop(rect);
+    const image = canvas.toDataURL("image/png");
+    const glm = await postJson("api/glm", { image });
+    const lines = cleanGlmLines(glm.text);
+    let boxes = [];
+    let tessConfidence = 0;
+    if (positionLang && lines.length) {
+      setStatus(`Placing lines with Tesseract ${r + 1}/${regions.length}...`);
+      const tess = await postJson("api/tesseract", { image, lang: positionLang, psm });
+      tessConfidence = tess.confidence || 0;
+      boxes = fillBoxGaps(alignLinesToBoxes(lines, tess.lines || []));
+    }
+    const offsetX = rect ? rect.x : 0;
+    const offsetY = rect ? rect.y : 0;
+    lines.forEach((line, k) => {
+      const parsed = parseLineKind(line);
+      pending.lines.push(parsed.text);
+      pending.edited.push(parsed.text);
+      pending.kinds.push(parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind);
+      pending.blockRefs.push(block);
+      const box = boxes[k];
+      if (box) placed += 1;
+      pending.geometry.push(
+        box
+          ? {
+              estimated: Boolean(box.estimated),
+              bbox: {
+                x: Math.round(offsetX + box.x0 / scale),
+                y: Math.round(offsetY + box.y0 / scale),
+                w: Math.max(1, Math.round((box.x1 - box.x0) / scale)),
+                h: Math.max(1, Math.round((box.y1 - box.y0) / scale)),
+              },
+            }
+          : null
+      );
+    });
+    const blockText = lines.map((line) => parseLineKind(line).text).join("\n");
+    parts.push(blockText);
+    blockReports.push({
+      index: r + 1,
+      confidence: tessConfidence,
+      chars: blockText.length,
+      sanity: getSanityScore(blockText, lang),
+      psm,
+      mode: `glm ${glm.seconds ?? "?"} s`,
+    });
+    ocrProgress.value = (r + 1) / regions.length;
+  }
+  return {
+    extractedText: parts.filter(Boolean).join("\n\n"),
+    localPending: pending.lines.length ? pending : null,
+    blockReports,
+    placed,
+    positioned: Boolean(positionLang),
+  };
+}
+
 async function getOcrWorker(language, logger) {
   if (ocrWorker && ocrWorkerLang === language) {
     return ocrWorker;
@@ -3663,7 +3987,10 @@ async function getOcrWorker(language, logger) {
     ocrWorkerLang = "";
   }
 
-  ocrWorker = await window.Tesseract.createWorker(language, 1, { logger });
+  ocrWorker =
+    getSelectedEngine() === "tesseract-local" && localTesseractHas(language)
+      ? createLocalTesseractWorker(language)
+      : await window.Tesseract.createWorker(language, 1, { logger });
   ocrWorkerLang = language;
   return ocrWorker;
 }
@@ -3822,6 +4149,10 @@ function getRectForAnnotation(annotation) {
   if (annotation.type === "exclude") {
     return excludeRects[annotation.index] || null;
   }
+  if (annotation.type === "line") {
+    // A line with its own position on the scan (from GLM-OCR + Tesseract or PAGE XML).
+    return getLineBox(annotation.index);
+  }
   return null;
 }
 
@@ -3859,7 +4190,7 @@ function updateReadingGuide() {
   }
   let bandLeft = overlay.left;
   let bandWidth = overlay.width;
-  const lineBox = currentFocusAnnotation?.type === "sequence" ? getLineBox(currentFocusLineIndex) : null;
+  const lineBox = ["sequence", "region", "line"].includes(currentFocusAnnotation?.type) ? getLineBox(currentFocusLineIndex) : null;
   if (lineBox) {
     // Imported lines carry their own coordinates: the band covers the printed line itself.
     const lineOverlay = naturalToOverlayRect(lineBox);
@@ -4127,7 +4458,7 @@ function followTypingFocus(lineIndex, totalLinesOverride = null) {
     const totalLines = Math.max(1, totalLinesOverride ?? splitLines(transcriptArea.value).length);
     const idx = getMappedBlockIndex(lineIndex, totalLines);
     if (idx === null) {
-      setFocusAnnotation(null);
+      focusLineBox(lineIndex);
       return;
     }
     const local = getLocalLineInfo(lineIndex, idx);
@@ -4141,6 +4472,11 @@ function followTypingFocus(lineIndex, totalLinesOverride = null) {
     return;
   }
 
+  if (getLineBox(lineIndex)) {
+    focusLineBox(lineIndex);
+    return;
+  }
+
   if (ocrRegion) {
     focusRectInSource(ocrRegion);
     setSelectedAnnotation({ type: "region", index: 0 });
@@ -4149,6 +4485,17 @@ function followTypingFocus(lineIndex, totalLinesOverride = null) {
   }
 
   setFocusAnnotation(null);
+}
+
+// Follow a line that knows its own place on the scan, with or without blocks.
+function focusLineBox(lineIndex) {
+  const lineBox = getLineBox(lineIndex);
+  if (!lineBox) {
+    setFocusAnnotation(null);
+    return;
+  }
+  focusRectInSource(lineBox, { lineRect: lineBox });
+  setFocusAnnotation({ type: "line", index: lineIndex });
 }
 
 function renderBlockList() {
@@ -4947,7 +5294,8 @@ runOcrBtn.addEventListener("click", async () => {
     return;
   }
 
-  if (!window.Tesseract) {
+  const engine = getSelectedEngine();
+  if (engine === "tesseract-browser" && !window.Tesseract) {
     setStatus("OCR library not available.");
     return;
   }
@@ -5048,11 +5396,21 @@ runOcrBtn.addEventListener("click", async () => {
     };
 
     pendingLineModeInit = null;
-    let { extractedText: extracted, localPending, blockReports } = await extractWithLanguage(language);
+    let extracted;
+    let localPending;
+    let blockReports;
+    let glmPlacement = null;
+    if (engine === "glm") {
+      const glmResult = await extractWithGlm(language);
+      ({ extractedText: extracted, localPending, blockReports } = glmResult);
+      glmPlacement = glmResult;
+    } else {
+      ({ extractedText: extracted, localPending, blockReports } = await extractWithLanguage(language));
+    }
     pendingLineModeInit = localPending;
 
     let sanity = getSanityScore(extracted, language);
-    if (extracted && sanity < 34 && language !== "eng+swe" && !frakturLanguage) {
+    if (engine !== "glm" && extracted && sanity < 34 && language !== "eng+swe" && !frakturLanguage) {
       setStatus("Low language sanity detected. Retrying OCR with English + Swedish profile...");
       const retry = await extractWithLanguage("eng+swe");
       const retrySanity = getSanityScore(retry.extractedText, "eng+swe");
@@ -5064,7 +5422,7 @@ runOcrBtn.addEventListener("click", async () => {
       }
     }
 
-    if (OCR_QUALITY_FIRST && extracted && language.includes("swe") && !frakturLanguage) {
+    if (engine !== "glm" && OCR_QUALITY_FIRST && extracted && language.includes("swe") && !frakturLanguage) {
       setStatus("Quality mode: validating Swedish OCR profile...");
       const sweRetry = await extractWithLanguage("swe");
 
@@ -5093,7 +5451,7 @@ runOcrBtn.addEventListener("click", async () => {
 
     let preAnalysis = null;
     let recoveryUsed = false;
-    if (!extracted) {
+    if (!extracted && engine !== "glm") {
       const analysisRect = pickDeskewProbeRect();
       preAnalysis = analyzeOcrInput(analysisRect);
       const profile = buildRecoveryProfile(preAnalysis);
@@ -5170,11 +5528,20 @@ runOcrBtn.addEventListener("click", async () => {
       setStatus("No text detected. Try Text Order Mode, lower threshold, or disable Auto OCR Prep.");
     } else {
       transcriptArea.value = extracted;
-      textSource = { kind: "ocr", engine: `Tesseract.js · ${language}`, createdAt: new Date().toISOString() };
+      const engineLabel =
+        engine === "glm"
+          ? `GLM-OCR · ${localEngines?.glm?.model || "glm-ocr"}${glmPlacement?.positioned ? ` + Tesseract-positioner (${language})` : ""}`
+          : engine === "tesseract-local"
+            ? `${localEngines?.tesseract?.version || "Tesseract"} · ${language}`
+            : `Tesseract.js · ${language}`;
+      textSource = { kind: "ocr", engine: engineLabel, createdAt: new Date().toISOString() };
       renderTextSourceNote();
       ocrProgress.value = 1;
       setStatus("OCR complete. You can now edit manually.");
       enterLineMode();
+      if (glmPlacement) {
+        setStatus(`GLM-OCR complete: ${sourceLines.length} lines, ${glmPlacement.placed} placed on the scan.`);
+      }
       setActiveStep(4);
       lineEditArea.focus();
       scheduleSave();
@@ -5389,6 +5756,13 @@ transcriptArea.addEventListener("keyup", () => {
 });
 apiKeyInput.addEventListener("input", saveApiKey);
 modelInput.addEventListener("input", scheduleSave);
+if (ocrEngineSelect) {
+  ocrEngineSelect.addEventListener("change", () => {
+    ocrEngineSelect.dataset.saved = ocrEngineSelect.value;
+    scheduleSave();
+  });
+}
+
 ocrLangSelect.addEventListener("change", () => {
   // A roman-language choice becomes the fallback used when the typeface is antiqua.
   if (typefaceState && !isFrakturLanguage(ocrLangSelect.value)) {
@@ -5911,6 +6285,7 @@ if (uiProfile.configured) {
 }
 loadApiKey();
 restoreSession();
+probeLocalEngines();
 deskewAngle = Number(deskewAngleRange.value) || 0;
 deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
 refreshProjectSelect();

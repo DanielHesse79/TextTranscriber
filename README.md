@@ -16,21 +16,24 @@ The principle: machines propose, people decide. OCR output is a suggestion until
 
 The app follows five steps, shown as tabs in the top bar:
 
-1. **Bild / Image:** load a scanned image or a PDF (first page).
+1. **Bild / Image:** load a scanned image or a PDF (first page). The page is straightened visibly when it loads; the angle can be adjusted by hand.
 2. **Områden / Areas:** mark areas to ignore (ads, stains, notes) and text blocks in reading order.
 3. **Tolka text / Read text:** get a first text proposal, either by running OCR or by importing text recognised elsewhere.
 4. **Granska / Review:** go through the text line by line against the scan.
 5. **Exportera / Export:** save the transcript and the project.
 
-### First OCR pass with Tesseract
+### OCR engines
 
-Tesseract (via `tesseract.js`) still does the first OCR screening of the page. It runs in the browser and supports:
+Run the app with `server.py` (see below) and it uses the engines installed on your computer, fully offline:
 
-- Swedish, English and mixed language models (`swe`, `eng`, `eng+swe`).
-- Fraktur models (`frk+swe`, and `swe+frk` for mixed pages).
+- **GLM-OCR** through Ollama (`glm-ocr:latest`) reads the text. **Tesseract** then places each line on the scan: GLM-OCR's lines are matched to Tesseract's line boxes in reading order (the approach of `wpu-merge` in the sibling project Palmemordet), so the reading band sits on the printed line.
+- **Tesseract (installed)** with Swedish, English and Fraktur models (`swe`, `eng`, `frk`).
+- **Tesseract in the browser** (`tesseract.js`) is a fallback when the app is not served by `server.py`. It needs an internet connection.
+
+Pick the engine in step 3. Also in step 3:
+
 - **Automatic typeface detection:** the app reads a sample of the page with both a roman and a Fraktur model, decides whether the page is Fraktur style, antiqua or mixed, and preselects the OCR model. You can override it and set the finer style (for example Fraktur, Schwabacher or Didone) by hand.
-- Image preparation for weak scans: invert, grayscale, brightness, contrast, threshold, automatic upscaling and deskew.
-- Quality diagnostics per run and per block, with an automatic recovery pass when OCR returns no text.
+- Image preparation for weak scans (invert, grayscale, brightness, contrast, threshold, automatic upscaling), quality diagnostics per run and per block, and an automatic recovery pass when Tesseract returns no text.
 
 ### Import text from other engines (PAGE XML)
 
@@ -55,15 +58,22 @@ The text is shown as a numbered galley with a proofreader's margin:
 
 ## Run locally
 
-The app is plain HTML, CSS and JavaScript with no build step.
+The app is plain HTML, CSS and JavaScript with no build step. Start it with the local server (Python 3, standard library only):
 
 ```
-python -m http.server 8000
+python server.py
 ```
 
-Then open `http://localhost:8000`. Projects are saved in the browser (`localStorage`).
+Then open `http://127.0.0.1:8791`. The server listens only on this computer and finds:
 
-Parser test: with the server running, open `http://localhost:8000/tests/page-xml.test.html`. It reads the synthetic fixture in `tests/fixtures/` (hand-written text and coordinates, not a real export).
+- **Tesseract** at `C:\Program Files\Tesseract-OCR	esseract.exe` (or on `PATH`, or `--tesseract`). Language data is read from `./tessdata` first, then from Tesseract's own folder (`--tessdata` overrides). Put `swe.traineddata`, `eng.traineddata` and `frk.traineddata` in `./tessdata`; the files are not committed.
+- **GLM-OCR** in Ollama at `http://127.0.0.1:11434` (`--ollama`, `--glm-model`). Install it with `ollama pull glm-ocr`.
+
+The console shows which engines were found. Projects are saved in the browser (`localStorage`).
+
+Any static server also works (`python -m http.server 8791`), but then only Tesseract in the browser is available.
+
+Parser test: with the server running, open `http://127.0.0.1:8791/tests/page-xml.test.html`. It reads the synthetic fixture in `tests/fixtures/` (hand-written text and coordinates, not a real export).
 
 ## Desktop app (Windows)
 
@@ -76,7 +86,7 @@ npm run start
 npm run build:win
 ```
 
-The interface fonts (Public Sans and Noto Sans Mono, SIL Open Font License) are bundled in `fonts/`. Tesseract, pdf.js and jsPDF, and Tesseract's language models, are still loaded from a CDN, so OCR needs an internet connection.
+The interface fonts (Public Sans and Noto Sans Mono, SIL Open Font License) are bundled in `fonts/`, and pdf.js and jsPDF in `vendor/`. The desktop wrapper still opens the page directly from disk, so it does not yet reach the local engines in `server.py`; use the browser with `server.py` for OCR for now.
 
 ## Project documents
 

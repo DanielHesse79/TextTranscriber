@@ -7,8 +7,12 @@
   <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="styles.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <!-- pdf.js 4 ships only as an ES module; it is bundled locally like jsPDF. -->
+  <script type="module">
+    import * as pdfjsLib from "./vendor/pdfjs/pdf.min.mjs";
+    window.pdfjsLib = pdfjsLib;
+  </script>
+  <script defer src="vendor/jspdf/jspdf.umd.min.js"></script>
   <script defer src="page-xml.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -133,6 +137,13 @@
         <button id="detectTypefaceBtn" type="button" class="quiet" data-i18n="typeface.detect">Analysera typsnitt</button>
       </div>
       <div id="toolRowOcr" class="tool-row">
+        <label class="field"><span data-i18n="tool.ocrEngine">Motor</span>
+          <select id="ocrEngineSelect">
+            <option value="glm" data-i18n="engine.glm">GLM-OCR (Ollama)</option>
+            <option value="tesseract-local" data-i18n="engine.tesseractLocal">Tesseract (installerad)</option>
+            <option value="tesseract-browser" data-i18n="engine.tesseractBrowser">Tesseract i webbläsaren</option>
+          </select>
+        </label>
         <label class="field"><span data-i18n="tool.ocrLanguage">OCR-språk</span>
           <select id="ocrLangSelect">
             <option value="eng+swe" data-i18n="docLang.mixed">Engelska + svenska</option>
