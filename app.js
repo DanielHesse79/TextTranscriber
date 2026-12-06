@@ -181,6 +181,12 @@ let ocrWorkerLang = "";
 let draggingBlockIndex = null;
 let currentFocusAnnotation = null;
 let deskewAngle = 0;
+// The scan is straightened visibly: the displayed image is the source rotated by
+// deskewAngle. sourceOriginalSrc holds the image as loaded (with sourceBaseAngle
+// already baked in, 0 for a fresh load), so every new angle is rendered from it
+// instead of rotating an already rotated copy again.
+let sourceOriginalSrc = null;
+let sourceBaseAngle = 0;
 
 let lineModeActive = false;
 let sourceLines = [];
@@ -254,7 +260,7 @@ const translations = {
     "btn.textOrderOn": "Reading order: on",
     "btn.clearTextOrder": "Clear reading order",
     "btn.resetImageTools": "Reset adjustments",
-    "btn.detectStraighten": "Detect angle",
+    "btn.detectStraighten": "Straighten page",
     "btn.runOcrAssist": "Read text (OCR)",
     "btn.importPageXml": "Import PAGE XML",
     "source.label": "Text from",
@@ -353,7 +359,7 @@ const translations = {
     "tool.layoutSparse": "Sparse text",
     "tool.autoPrep": "Automatic preprocessing",
     "tool.useImageTools": "Use image adjustments",
-    "tool.autoDeskew": "Straighten automatically",
+    "tool.autoDeskew": "Straighten on load",
     "tool.deskewAngle": "Angle",
     "export.transcript": "Transcript",
     "export.gtNote": "Ground truth (PAGE XML, tesstrain) and searchable PDF with GLM-OCR text come in the next step.",
@@ -475,7 +481,7 @@ const translations = {
     "btn.textOrderOn": "Läsordning: på",
     "btn.clearTextOrder": "Rensa läsordning",
     "btn.resetImageTools": "Återställ justeringar",
-    "btn.detectStraighten": "Hitta vinkel",
+    "btn.detectStraighten": "Räta upp sidan",
     "btn.runOcrAssist": "Tolka text (OCR)",
     "btn.importPageXml": "Importera PAGE XML",
     "source.label": "Text från",
@@ -574,7 +580,7 @@ const translations = {
     "tool.layoutSparse": "Gles text",
     "tool.autoPrep": "Automatisk förbehandling",
     "tool.useImageTools": "Använd bildjusteringar",
-    "tool.autoDeskew": "Räta upp automatiskt",
+    "tool.autoDeskew": "Räta upp vid inläsning",
     "tool.deskewAngle": "Vinkel",
     "export.transcript": "Avskrift",
     "export.gtNote": "Ground truth (PAGE XML, tesstrain) och sökbar PDF med GLM-OCR-text byggs i nästa steg.",
@@ -747,6 +753,10 @@ const STATUS_SV_PATTERNS = [
   [/^Added exclusion area \((\d+)\)\.$/, "Ignorerat område tillagt ($1)."],
   [/^Added text block (\d+)\.$/, "Block $1 tillagt i läsordningen."],
   [/^Detected straighten angle: (.*)\. This is applied during OCR\.$/, "Hittad vinkel: $1. Den används vid OCR."],
+  [/^Page straightened by (.*)\.$/, "Sidan är upprätad med $1."],
+  [/^Page is already straight\.$/, "Sidan är redan rak."],
+  [/^Straightening page\.\.\.$/, "Rätar upp sidan …"],
+  [/^Rotation reset\.$/, "Vridningen är återställd."],
   [/^OCR straighten angle: (.*)$/, "OCR-vinkel: $1"],
   [/^OCR in progress: (\d+)%$/, "OCR pågår: $1 %"],
   [/^OCR block (\d+)\/(\d+)\.\.\.$/, "OCR block $1 av $2…"],
@@ -1492,7 +1502,7 @@ function detectTypeface() {
       workers.push(roman, fraktur);
       const samples = [];
       for (const region of regions) {
-        const canvas = rotateCanvas(buildOcrCanvas(region.rect, autoPrepToggle.checked), deskewAngle);
+        const canvas = buildOcrCanvas(region.rect, autoPrepToggle.checked);
         const [romanResult, frakturResult] = await Promise.all([roman.recognize(canvas), fraktur.recognize(canvas)]);
         const romanReading = measureTypefaceReading(romanResult);
         const frakturReading = measureTypefaceReading(frakturResult);
@@ -1665,6 +1675,8 @@ function getAppState() {
     ocrUseVisualTools: ocrUseVisualToolsToggle.checked,
     autoDeskew: autoDeskewToggle.checked,
     deskewAngle,
+    // The saved image already carries deskewAngle (older saves only applied it during OCR).
+    imageRotationBaked: true,
     autoFollow: autoFollowToggle.checked,
     simpleMode,
     guidedStep,
@@ -1714,7 +1726,7 @@ function applyAppState(state) {
   autoPrepToggle.checked = state.autoPrep !== false;
   ocrUseVisualToolsToggle.checked = state.ocrUseVisualTools !== false;
   autoDeskewToggle.checked = state.autoDeskew !== false;
-  deskewAngle = Number(state.deskewAngle) || 0;
+  deskewAngle = state.imageRotationBaked ? Number(state.deskewAngle) || 0 : 0;
   deskewAngleRange.value = String(deskewAngle);
   deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
   autoFollowToggle.checked = state.autoFollow !== false;
@@ -1746,6 +1758,8 @@ function applyAppState(state) {
   currentLineIndex = Number(state.currentLineIndex) || 0;
   currentImageName = state.currentImageName || "";
 
+  sourceOriginalSrc = null;
+  sourceBaseAngle = 0;
   if (state.sourceImageData && typeof state.sourceImageData === "string") {
     scanImage.src = state.sourceImageData;
     scanImage.style.display = "block";
@@ -3397,8 +3411,7 @@ async function recognizeVariant(worker, regionRect, psm, mode, languageHint = "e
     mode === "raw"
       ? (ocrUseVisualToolsToggle.checked ? buildOcrCanvas(regionRect, false) : buildRawOcrCanvas(regionRect))
       : buildOcrCanvas(regionRect, true, mode === "adaptive" ? "adaptive" : "otsu");
-  const input = rotateCanvas(base, deskewAngle);
-  const result = await worker.recognize(input);
+  const result = await worker.recognize(base);
   const text = (result?.data?.text || "").trim();
   const sanity = getSanityScore(text, languageHint);
   return {
@@ -3410,6 +3423,157 @@ async function recognizeVariant(worker, regionRect, psm, mode, languageHint = "e
     confidence: getResultConfidence(result),
     sanity,
   };
+}
+
+// ---------- Visible straightening ----------
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Could not read the image."));
+    img.src = src;
+  });
+}
+
+// Paper colour for the corners a rotation uncovers: the mean of the four corners.
+function samplePaperColor(img) {
+  const c = document.createElement("canvas");
+  const size = 12;
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const spots = [
+    [0, 0],
+    [c.width - size, 0],
+    [0, c.height - size],
+    [c.width - size, c.height - size],
+  ];
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let n = 0;
+  for (const [x, y] of spots) {
+    const data = ctx.getImageData(Math.max(0, x), Math.max(0, y), size, size).data;
+    for (let i = 0; i < data.length; i += 4) {
+      r += data[i];
+      g += data[i + 1];
+      b += data[i + 2];
+      n += 1;
+    }
+  }
+  return n ? `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})` : "#ffffff";
+}
+
+// Rotate around the centre onto a canvas large enough that no print is cut off.
+function rotateImageExpanded(img, angleDegrees) {
+  const radians = (angleDegrees * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * cos + h * sin);
+  canvas.height = Math.round(w * sin + h * cos);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = samplePaperColor(img);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(radians);
+  ctx.drawImage(img, -w / 2, -h / 2);
+  return canvas;
+}
+
+// Move marked areas with the page: each box keeps its size, its centre turns
+// with the page around the image centre.
+function transformRectsForRotation(deltaDegrees, oldW, oldH, newW, newH) {
+  const radians = (deltaDegrees * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const move = (rect) => {
+    if (!rect) {
+      return rect;
+    }
+    const cx = rect.x + rect.w / 2 - oldW / 2;
+    const cy = rect.y + rect.h / 2 - oldH / 2;
+    const nx = cx * cos - cy * sin + newW / 2;
+    const ny = cx * sin + cy * cos + newH / 2;
+    const w = Math.min(rect.w, newW);
+    const h = Math.min(rect.h, newH);
+    return {
+      ...rect,
+      x: Math.round(Math.max(0, Math.min(newW - w, nx - w / 2))),
+      y: Math.round(Math.max(0, Math.min(newH - h, ny - h / 2))),
+      w,
+      h,
+    };
+  };
+  excludeRects = excludeRects.map(move);
+  sequenceRects = sequenceRects.map(move);
+  ocrRegion = ocrRegion ? move(ocrRegion) : null;
+  lineGeometry = lineGeometry.map((geometry) => (geometry && geometry.bbox ? { ...geometry, bbox: move(geometry.bbox) } : geometry));
+}
+
+function updateDeskewControls() {
+  deskewAngleRange.value = String(deskewAngle);
+  deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
+}
+
+async function applySourceRotation(angleDegrees) {
+  if (!scanImage.src) {
+    return;
+  }
+  const angle = Math.round((Number(angleDegrees) || 0) * 10) / 10;
+  if (!sourceOriginalSrc) {
+    sourceOriginalSrc = scanImage.src;
+    sourceBaseAngle = deskewAngle;
+  }
+  const oldW = scanImage.naturalWidth;
+  const oldH = scanImage.naturalHeight;
+  const original = await loadImageElement(sourceOriginalSrc);
+  const turn = angle - sourceBaseAngle;
+  let nextSrc = sourceOriginalSrc;
+  let newW = original.naturalWidth;
+  let newH = original.naturalHeight;
+  if (Math.abs(turn) >= 0.05) {
+    const canvas = rotateImageExpanded(original, turn);
+    const isJpeg = /^data:image\/jpe?g/i.test(sourceOriginalSrc);
+    nextSrc = isJpeg ? canvas.toDataURL("image/jpeg", 0.95) : canvas.toDataURL("image/png");
+    newW = canvas.width;
+    newH = canvas.height;
+  }
+  transformRectsForRotation(angle - deskewAngle, oldW, oldH, newW, newH);
+  deskewAngle = angle;
+  updateDeskewControls();
+  await new Promise((resolve) => {
+    scanImage.addEventListener("load", resolve, { once: true });
+    scanImage.addEventListener("error", resolve, { once: true });
+    scanImage.src = nextSrc;
+  });
+  renderAnnotations();
+  scheduleSave();
+}
+
+// Measure the page's skew on the image as loaded and turn it upright.
+async function straightenSource() {
+  if (!scanImage.src) {
+    return;
+  }
+  setStatus("Straightening page...");
+  const original = await loadImageElement(sourceOriginalSrc || scanImage.src);
+  const probe = document.createElement("canvas");
+  probe.width = original.naturalWidth;
+  probe.height = original.naturalHeight;
+  probe.getContext("2d").drawImage(original, 0, 0);
+  const skew = estimateBestDeskewAngle(probe);
+  const angle = (sourceOriginalSrc ? sourceBaseAngle : deskewAngle) + skew;
+  if (Math.abs(skew) < 0.2) {
+    setStatus("Page is already straight.");
+    return;
+  }
+  await applySourceRotation(angle);
+  setStatus(`Page straightened by ${angle.toFixed(1)}°.`);
 }
 
 function pickDeskewProbeRect() {
@@ -4467,7 +4631,15 @@ imageInput.addEventListener("change", async () => {
       currentImageName = file.name;
     }
 
-    scanImage.src = imageSrc;
+    sourceOriginalSrc = null;
+    sourceBaseAngle = 0;
+    deskewAngle = 0;
+    updateDeskewControls();
+    await new Promise((resolve) => {
+      scanImage.addEventListener("load", resolve, { once: true });
+      scanImage.addEventListener("error", resolve, { once: true });
+      scanImage.src = imageSrc;
+    });
     scanImage.style.display = "block";
     placeholderText.style.display = "none";
     typefaceState = null;
@@ -4486,6 +4658,10 @@ imageInput.addEventListener("change", async () => {
     ocrProgress.value = 0;
     renderAnnotations();
     setActiveTool("none");
+
+    if (autoDeskewToggle.checked) {
+      await straightenSource();
+    }
 
     const selectedDocLanguage = await askDocumentLanguage(
       isFrakturLanguage(ocrLangSelect.value) ? "swe" : ocrLangSelect.value || "eng+swe"
@@ -4721,23 +4897,28 @@ window.addEventListener("resize", renderAnnotations);
 });
 
 deskewAngleRange.addEventListener("input", () => {
-  deskewAngle = Number(deskewAngleRange.value) || 0;
-  deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
-  scheduleSave();
+  const preview = Number(deskewAngleRange.value) || 0;
+  deskewAngleLabel.textContent = `${preview.toFixed(1)}°`;
+  // Live preview while dragging; the real rotation happens on release.
+  scanImage.style.rotate = `${preview - deskewAngle}deg`;
 });
 
-autoStraightenBtn.addEventListener("click", () => {
+deskewAngleRange.addEventListener("change", async () => {
+  scanImage.style.rotate = "";
+  if (!scanImage.src) {
+    updateDeskewControls();
+    return;
+  }
+  await applySourceRotation(Number(deskewAngleRange.value) || 0);
+  setStatus(Math.abs(deskewAngle) < 0.05 ? "Rotation reset." : `Page straightened by ${deskewAngle.toFixed(1)}°.`);
+});
+
+autoStraightenBtn.addEventListener("click", async () => {
   if (!scanImage.src) {
     setStatus("Load an image first before straighten detection.");
     return;
   }
-  const probeRect = pickDeskewProbeRect();
-  const probeCanvas = buildOcrCanvas(probeRect, autoPrepToggle.checked);
-  deskewAngle = estimateBestDeskewAngle(probeCanvas);
-  deskewAngleRange.value = String(deskewAngle);
-  deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
-  scheduleSave();
-  setStatus(`Detected straighten angle: ${deskewAngle.toFixed(1)}°. This is applied during OCR.`);
+  await straightenSource();
 });
 
 resetEnhanceBtn.addEventListener("click", resetImageTools);
@@ -4789,15 +4970,6 @@ runOcrBtn.addEventListener("click", async () => {
     // Fraktur models must not be swapped for roman-only profiles by the
     // sanity and quality retries below.
     const frakturLanguage = isFrakturLanguage(language);
-
-    if (autoDeskewToggle.checked) {
-      const probeRect = pickDeskewProbeRect();
-      const probeCanvas = buildOcrCanvas(probeRect, autoPrepToggle.checked);
-      deskewAngle = estimateBestDeskewAngle(probeCanvas);
-      deskewAngleRange.value = String(deskewAngle);
-      deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
-      setStatus(`OCR straighten angle: ${deskewAngle.toFixed(1)}°`);
-    }
 
     const logger = (message) => {
       if (message.status === "recognizing text" && typeof message.progress === "number") {

@@ -78,6 +78,14 @@
         <button id="zoomInBtn" type="button" class="icon-btn" data-i18n-title="btn.zoomIn" title="Zooma in"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
       </div>
       <button id="toggleSnipBtn" type="button">Snip Tool</button>
+      <div id="toolRowStraighten" class="tool-row">
+        <button id="autoStraightenBtn" type="button">Straighten</button>
+        <label class="slider"><span data-i18n="tool.deskewAngle">Vinkel</span>
+          <input id="deskewAngleRange" type="range" min="-8" max="8" step="0.1" value="0" />
+          <output id="deskewAngleLabel">0.0°</output>
+        </label>
+        <label class="check"><input id="autoDeskewToggle" type="checkbox" checked /> <span data-i18n="tool.autoDeskew">Räta upp vid inläsning</span></label>
+      </div>
       <div id="toolRowEnhance" class="tool-row">
         <label class="check"><input id="invertToggle" type="checkbox" /> <span data-i18n="tool.invert">Invertera</span></label>
         <label class="check"><input id="grayscaleToggle" type="checkbox" /> <span data-i18n="tool.grayscale">Gråskala</span></label>
@@ -143,12 +151,6 @@
         </label>
         <label class="check"><input id="autoPrepToggle" type="checkbox" checked /> <span data-i18n="tool.autoPrep">Automatisk förbehandling</span></label>
         <label class="check"><input id="ocrUseVisualToolsToggle" type="checkbox" checked /> <span data-i18n="tool.useImageTools">Använd bildjustering</span></label>
-        <label class="check"><input id="autoDeskewToggle" type="checkbox" checked /> <span data-i18n="tool.autoDeskew">Räta upp automatiskt</span></label>
-        <label class="slider"><span data-i18n="tool.deskewAngle">Vinkel</span>
-          <input id="deskewAngleRange" type="range" min="-8" max="8" step="0.1" value="0" />
-          <output id="deskewAngleLabel">0.0°</output>
-        </label>
-        <button id="autoStraightenBtn" type="button" class="quiet">Detect Straighten</button>
       </div>
     </div>
 
