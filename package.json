@@ -1,7 +1,7 @@
 {
   "name": "textgranskning",
   "productName": "Textgranskning",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Review scanned print line by line and build OCR ground truth",
   "author": "Daniel Hesse",
   "license": "UNLICENSED",
@@ -50,7 +50,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
