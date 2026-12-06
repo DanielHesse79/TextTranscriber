@@ -1178,6 +1178,46 @@ body[data-step="4"] .annotation-box.sequence {
   flex: 1;
 }
 
+/* Where the galley's text came from, plus calm notes about the import. */
+.source-note {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.source-note[hidden] {
+  display: none;
+}
+
+.source-note-line {
+  margin: 0;
+}
+
+.source-note-line strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.source-note-file {
+  overflow-wrap: anywhere;
+}
+
+.source-note-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.125rem;
+}
+
+.source-note-list:empty {
+  display: none;
+}
+
+.source-note-list li + li {
+  margin-top: 0.125rem;
+}
+
 .galley-head {
   display: flex;
   align-items: center;
