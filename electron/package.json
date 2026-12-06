@@ -1,0 +1,28 @@
+{
+  "name": "newspaper-transcriber-desktop",
+  "version": "0.1.0",
+  "description": "Electron wrapper for Newspaper Transcriber",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.texttranscriber.desktop",
+    "productName": "Newspaper Transcriber",
+    "files": [
+      "main.js",
+      "preload.js",
+      "../index.html",
+      "../styles.css",
+      "../app.js"
+    ],
+    "win": {
+      "target": "nsis"
+    }
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "electron-builder": "^24.13.3"
+  }
+}
