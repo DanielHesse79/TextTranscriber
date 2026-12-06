@@ -13,8 +13,7 @@
     "prepare:tesseract": "node scripts/prepare-tesseract.js",
     "smoke": "node scripts/smoke.js",
     "build:dir": "electron-builder --win dir",
-    "build:win": "electron-builder --win nsis",
-    "release": "electron-builder --win nsis --publish always"
+    "build:win": "electron-builder --win nsis"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

@@ -24,6 +24,7 @@ import csv
 import io
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -33,11 +34,15 @@ import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 60 * 1024 * 1024  # a full-page PNG at 600 dpi fits comfortably
 DEFAULT_TESSERACT = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 GLM_PROMPT = "Text Recognition:"  # GLM-OCR's own recognition prompt
+# Only the app itself is served, never the rest of the folder (.git, .claude, tessdata ...).
+PUBLIC_FILES = {"/", "/index.html", "/styles.css", "/app.js", "/page-xml.js"}
+PUBLIC_DIRS = ("/fonts/", "/vendor/", "/tests/")
 
 
 def find_tesseract(explicit: str | None) -> str | None:
@@ -223,11 +228,26 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def is_public(self) -> bool:
+        path = posixpath.normpath(unquote(urlsplit(self.path).path))
+        if self.path.split("?")[0].endswith("/") and path != "/":
+            path += "/"
+        return path in PUBLIC_FILES or (path.startswith(PUBLIC_DIRS) and ".." not in path)
+
     def do_GET(self) -> None:
         if self.path.split("?")[0] == "/api/engines":
             self.send_json(200, self.engines.status())
             return
+        if not self.is_public():
+            self.send_error(404)
+            return
         super().do_GET()
+
+    def do_HEAD(self) -> None:
+        if not self.is_public():
+            self.send_error(404)
+            return
+        super().do_HEAD()
 
     def do_POST(self) -> None:
         route = self.path.split("?")[0]
