@@ -409,6 +409,8 @@ const translations = {
     "settings.model": "Model",
     "settings.autoFollow": "Follow along in the source image while I type",
     "confirm.newProject": "Start a new project and clear the current workspace?",
+    "confirm.newImage": "Load a new image? The text, line positions and approvals from the current image are cleared so they cannot end up on the wrong page. Save the project first if you want to keep them.",
+    "status.newImageCancelled": "Kept the current image and its text.",
     "confirm.deleteLine": "Delete this line? This cannot be undone.",
     "confirm.clear": "Clear all text and clips from the workspace? This cannot be undone.",
     "galley.empty": "No text yet. Read the text with OCR in step 3.",
@@ -671,6 +673,8 @@ const translations = {
     "settings.model": "Modell",
     "settings.autoFollow": "Följ med i källbilden medan jag skriver",
     "confirm.newProject": "Starta ett nytt projekt och rensa nuvarande arbetsyta?",
+    "confirm.newImage": "Ladda en ny bild? Texten, radpositionerna och godkännandena från nuvarande bild rensas så att de inte hamnar på fel sida. Spara projektet först om du vill behålla dem.",
+    "status.newImageCancelled": "Behöll nuvarande bild och dess text.",
     "confirm.deleteLine": "Ta bort den här raden? Det går inte att ångra.",
     "confirm.clear": "Rensa all text och alla urklipp från arbetsytan? Det går inte att ångra.",
     "galley.empty": "Ingen text än. Tolka texten med OCR i steg 3.",
@@ -1568,6 +1572,9 @@ async function createTypefaceWorker(lang) {
     await local.setParameters({ tessedit_pageseg_mode: 3 });
     return local;
   }
+  if (!window.Tesseract) {
+    throw new Error(`Tesseract with ${lang} is not available.`);
+  }
   const worker = await window.Tesseract.createWorker(lang, 1);
   await worker.setParameters({ tessedit_pageseg_mode: 3 });
   return worker;
@@ -1575,8 +1582,12 @@ async function createTypefaceWorker(lang) {
 
 // Classify the scan's typeface and preselect the OCR language. Concurrent
 // calls share one run; runOcr waits for it so the preselection lands first.
+function canDetectTypeface() {
+  return Boolean(window.Tesseract) || (localTesseractHas(TYPEFACE_MODELS.roman) && localTesseractHas(TYPEFACE_MODELS.fraktur));
+}
+
 function detectTypeface() {
-  if (!scanImage.src || !window.Tesseract) {
+  if (!scanImage.src || !canDetectTypeface()) {
     return Promise.resolve(null);
   }
   if (typefaceDetectionPromise) {
@@ -1748,6 +1759,7 @@ function getCurrentProjectName() {
 }
 
 function getAppState() {
+  syncLineEdits();
   return {
     transcript: transcriptArea.value,
     zoomLevel,
@@ -1959,7 +1971,7 @@ function saveSession() {
 function restoreSession() {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) {
-    return;
+    return false;
   }
 
   try {
@@ -1968,8 +1980,10 @@ function restoreSession() {
     if (state.transcript) {
       setStatus("Session restored from local autosave.");
     }
+    return true;
   } catch {
     setStatus("Autosave data was invalid and was ignored.");
+    return false;
   }
 }
 
@@ -2216,6 +2230,97 @@ function setLineStateFromTranscript(text) {
     const ratio = index / Math.max(1, lines.length - 1);
     return clamp(Math.round(ratio * (sequenceRects.length - 1)), 0, sequenceRects.length - 1);
   });
+}
+
+// Back into line mode after editing the plain transcript: the review is kept.
+// Lines matched unchanged (longest common subsequence) keep their exact text,
+// approval, OCR text, block and position. A line edited in place keeps its OCR
+// text, block and position but has to be reviewed again. New lines start
+// unreviewed with no position; removed lines are dropped.
+function mergeTranscriptIntoLineState(text) {
+  const newLines = splitLines(text);
+  const oldOut = editedLines.map((line, index) => buildLineOutput(line, lineKinds[index] || "normal").trimEnd());
+  const n = oldOut.length;
+  const m = newLines.length;
+  const hadGeometry = lineGeometry.length === n;
+  const next = { source: [], edited: [], kinds: [], blocks: [], status: [], geometry: [] };
+  const lastBlock = () => (next.blocks.length ? next.blocks[next.blocks.length - 1] : null);
+  const pushOld = (i) => {
+    next.source.push(sourceLines[i]);
+    next.edited.push(editedLines[i]);
+    next.kinds.push(lineKinds[i] || "normal");
+    next.blocks.push(lineBlockRefs[i] ?? null);
+    next.status.push(lineStatus[i] || "todo");
+    next.geometry.push(hadGeometry ? lineGeometry[i] || null : null);
+  };
+  const pushChanged = (i, j) => {
+    const parsed = parseLineKind(newLines[j]);
+    next.source.push(sourceLines[i]);
+    next.edited.push(parsed.text);
+    next.kinds.push(parsed.kind);
+    next.blocks.push(lineBlockRefs[i] ?? null);
+    next.status.push("todo");
+    next.geometry.push(hadGeometry ? lineGeometry[i] || null : null);
+  };
+  const pushNew = (j, blockHint) => {
+    const parsed = parseLineKind(newLines[j]);
+    next.source.push(newLines[j]);
+    next.edited.push(parsed.text);
+    next.kinds.push(parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind);
+    next.blocks.push(blockHint);
+    next.status.push("todo");
+    next.geometry.push(null);
+  };
+
+  if (n * m > 4000000) {
+    // Too large to diff in the browser: pair by position, keep approvals only where nothing changed.
+    for (let j = 0; j < m; j += 1) {
+      if (j < n && oldOut[j] === newLines[j]) pushOld(j);
+      else if (j < n) pushChanged(j, j);
+      else pushNew(j, lastBlock());
+    }
+  } else {
+    const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        dp[i][j] = oldOut[i] === newLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    let removed = [];
+    let added = [];
+    const flush = (nextOld) => {
+      const paired = Math.min(removed.length, added.length);
+      for (let k = 0; k < paired; k += 1) pushChanged(removed[k], added[k]);
+      const hint = lastBlock() ?? (nextOld < n ? lineBlockRefs[nextOld] ?? null : null);
+      for (let k = paired; k < added.length; k += 1) pushNew(added[k], hint);
+      removed = [];
+      added = [];
+    };
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && oldOut[i] === newLines[j]) {
+        flush(i);
+        pushOld(i);
+        i += 1;
+        j += 1;
+      } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+        added.push(j);
+        j += 1;
+      } else {
+        removed.push(i);
+        i += 1;
+      }
+    }
+    flush(n);
+  }
+
+  sourceLines = next.source;
+  editedLines = next.edited;
+  lineKinds = next.kinds;
+  lineBlockRefs = next.blocks;
+  lineStatus = next.status;
+  lineGeometry = next.geometry.some(Boolean) ? next.geometry : [];
 }
 
 function getMappedBlockIndex(lineIndex, totalLines) {
@@ -2589,11 +2694,21 @@ function renderLineMode() {
   }
 }
 
+// Ground truth is kept exactly as typed: spaces are never collapsed or trimmed.
+// Only a pasted line break becomes a space, since one entry is one printed line.
 function saveCurrentLineEdit() {
   if (!sourceLines.length) {
     return;
   }
-  editedLines[currentLineIndex] = lineEditArea.value.replace(/\r?\n+/g, " ").replace(/\s{2,}/g, " ").trimEnd();
+  editedLines[currentLineIndex] = lineEditArea.value.replace(/\r?\n+/g, " ");
+}
+
+// Line mode is the source of truth while it is open; the transcript is derived.
+function syncLineEdits() {
+  if (lineModeActive && sourceLines.length) {
+    saveCurrentLineEdit();
+    transcriptArea.value = editedLines.map((line, index) => buildLineOutput(line, lineKinds[index] || "normal")).join("\n");
+  }
 }
 
 function buildTranscriptFromLines() {
@@ -2641,8 +2756,13 @@ function enterLineMode() {
       return;
     }
     lineModeActive = true;
-    setLineStateFromTranscript(transcriptArea.value);
-    currentLineIndex = 0;
+    if (editedLines.length) {
+      mergeTranscriptIntoLineState(transcriptArea.value);
+      currentLineIndex = clamp(currentLineIndex, 0, Math.max(0, editedLines.length - 1));
+    } else {
+      setLineStateFromTranscript(transcriptArea.value);
+      currentLineIndex = 0;
+    }
   }
   openLineMode();
   renderLineMode();
@@ -3007,9 +3127,18 @@ async function runLlmCleanup(text) {
   }
 
   const data = await response.json();
-  const outputText = data.output_text;
-  if (!outputText || typeof outputText !== "string") {
-    throw new Error("Model response did not include output_text.");
+  // output_text is an SDK convenience; the raw Responses API puts the text in
+  // output[].content[] parts of type "output_text".
+  const outputText =
+    typeof data.output_text === "string"
+      ? data.output_text
+      : (data.output || [])
+          .flatMap((item) => (Array.isArray(item?.content) ? item.content : []))
+          .filter((part) => part?.type === "output_text" && typeof part.text === "string")
+          .map((part) => part.text)
+          .join("");
+  if (!outputText) {
+    throw new Error("The model returned no text.");
   }
 
   return outputText.trim();
@@ -3520,8 +3649,17 @@ async function recognizeVariant(worker, regionRect, psm, mode, languageHint = "e
   const result = await worker.recognize(base);
   const text = (result?.data?.text || "").trim();
   const sanity = getSanityScore(text, languageHint);
+  // How the OCR canvas maps back onto the image, to keep Tesseract's line boxes.
+  const region = regionRect || ocrRegion;
+  const geometryMap = {
+    x: region ? region.x : 0,
+    y: region ? region.y : 0,
+    sx: base.width / Math.max(1, region ? region.w : scanImage.naturalWidth),
+    sy: base.height / Math.max(1, region ? region.h : scanImage.naturalHeight),
+  };
   return {
     result,
+    geometryMap,
     psm,
     mode,
     score: scoreOcrResult(result, languageHint),
@@ -3698,6 +3836,34 @@ function pickDeskewProbeRect() {
     return best;
   }
   return ocrRegion || null;
+}
+
+// Tesseract's own line boxes for the text lines it produced, in image
+// coordinates. Matched by text, so a line Tesseract split or merged differently
+// in its text output gets no box rather than a neighbour's.
+function tesseractLineGeometry(textLines, pack) {
+  const boxes = (pack?.result?.data?.lines || []).filter((line) => line?.bbox && String(line.text || "").trim());
+  const map = pack?.geometryMap;
+  if (!map || !boxes.length || !textLines.length) {
+    return textLines.map(() => null);
+  }
+  const matched = alignLinesToBoxes(
+    textLines.map((line) => parseLineKind(line).text),
+    boxes.map((line) => ({ text: String(line.text).trim(), bbox: line.bbox }))
+  );
+  return matched.map((box) =>
+    box
+      ? {
+          estimated: false,
+          bbox: {
+            x: Math.round(map.x + box.x0 / map.sx),
+            y: Math.round(map.y + box.y0 / map.sy),
+            w: Math.max(1, Math.round((box.x1 - box.x0) / map.sx)),
+            h: Math.max(1, Math.round((box.y1 - box.y0) / map.sy)),
+          },
+        }
+      : null
+  );
 }
 
 async function recognizeWithFallback(worker, regionRect = null, basePsm = 4, languageHint = "eng+swe") {
@@ -4230,10 +4396,13 @@ async function getOcrWorker(language, logger) {
     ocrWorkerLang = "";
   }
 
-  ocrWorker =
-    getSelectedEngine() === "tesseract-local" && localTesseractHas(language)
-      ? createLocalTesseractWorker(language)
-      : await window.Tesseract.createWorker(language, 1, { logger });
+  // The installed Tesseract whenever it has the language, unless the browser
+  // engine was chosen; tesseract.js (from the internet) only as the fallback.
+  const useLocal = getSelectedEngine() !== "tesseract-browser" && localTesseractHas(language);
+  if (!useLocal && !window.Tesseract) {
+    throw new Error(`Tesseract with ${language} is not available on this computer, and Tesseract in the browser needs an internet connection.`);
+  }
+  ocrWorker = useLocal ? createLocalTesseractWorker(language) : await window.Tesseract.createWorker(language, 1, { logger });
   ocrWorkerLang = language;
   return ocrWorker;
 }
@@ -5199,9 +5368,42 @@ function resetImageTools() {
   setStatus("Image enhancement controls reset.");
 }
 
+function hasTextForCurrentImage() {
+  return Boolean(transcriptArea.value.trim() || editedLines.length || pendingLineModeInit);
+}
+
+// Text, line positions, approvals and the text's source belong to one image.
+function clearTextForNewImage() {
+  if (lineModeActive) {
+    lineModeActive = false;
+    closeLineMode();
+  }
+  transcriptArea.value = "";
+  sourceLines = [];
+  editedLines = [];
+  lineKinds = [];
+  lineBlockRefs = [];
+  lineStatus = [];
+  lineGeometry = [];
+  currentLineIndex = 0;
+  pendingLineModeInit = null;
+  textSource = null;
+  renderTextSourceNote();
+  ocrRunReport = null;
+  setOcrReport(null);
+  clipsContainer.innerHTML = "";
+  clipCount = 0;
+  updateReviewProgress();
+}
+
 imageInput.addEventListener("change", async () => {
   const file = imageInput.files?.[0];
   if (!file) {
+    return;
+  }
+  if (hasTextForCurrentImage() && !window.confirm(t("confirm.newImage"))) {
+    imageInput.value = "";
+    setStatus(t("status.newImageCancelled"));
     return;
   }
 
@@ -5234,6 +5436,7 @@ imageInput.addEventListener("change", async () => {
     placeholderText.style.display = "none";
     typefaceState = null;
     updateTypefaceUI();
+    clearTextForNewImage();
 
     excludeRects = [];
     ocrRegion = null;
@@ -5571,8 +5774,6 @@ runOcrBtn.addEventListener("click", async () => {
       }
     };
 
-    const worker = await getOcrWorker(language, logger);
-
     const extractWithLanguage = async (lang) => {
       const localWorker = await getOcrWorker(lang, logger);
       let extractedText = "";
@@ -5585,6 +5786,7 @@ runOcrBtn.addEventListener("click", async () => {
         const mappedEdited = [];
         const mappedKinds = [];
         const mappedBlockRefs = [];
+        const mappedGeometry = [];
         for (let i = 0; i < sequenceRects.length; i += 1) {
           setStatus(`OCR block ${i + 1}/${sequenceRects.length}...`);
           const resultPack = await recognizeWithFallback(localWorker, sequenceRects[i], Number(psmMode), lang);
@@ -5601,6 +5803,7 @@ runOcrBtn.addEventListener("click", async () => {
           if (part) {
             parts.push(part);
             const blockLines = splitLines(part);
+            mappedGeometry.push(...tesseractLineGeometry(blockLines, resultPack.best));
             blockLines.forEach((line) => {
               const parsed = parseLineKind(line);
               mappedLines.push(line);
@@ -5618,12 +5821,27 @@ runOcrBtn.addEventListener("click", async () => {
             edited: mappedEdited,
             kinds: mappedKinds,
             blockRefs: mappedBlockRefs,
+            geometry: mappedGeometry.some(Boolean) ? mappedGeometry : [],
           };
         }
       } else {
         const resultPack = await recognizeWithFallback(localWorker, null, Number(psmMode), lang);
         const result = resultPack.result;
         extractedText = (result?.data?.text || "").trim();
+        const pageLines = splitLines(extractedText);
+        if (pageLines.length) {
+          const geometry = tesseractLineGeometry(pageLines, resultPack.best);
+          localPending = {
+            lines: pageLines,
+            edited: pageLines.map((line) => parseLineKind(line).text),
+            kinds: pageLines.map((line) => {
+              const parsed = parseLineKind(line);
+              return parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind;
+            }),
+            blockRefs: pageLines.map(() => null),
+            geometry: geometry.some(Boolean) ? geometry : [],
+          };
+        }
         blockReports.push({
           index: 1,
           confidence: resultPack.best?.confidence || 0,
@@ -5797,6 +6015,7 @@ runOcrBtn.addEventListener("click", async () => {
 });
 
 runAiCleanupBtn.addEventListener("click", async () => {
+  syncLineEdits();
   const text = transcriptArea.value.trim();
   if (!text) {
     setStatus("Add transcript text before cleanup.");
@@ -5818,7 +6037,9 @@ runAiCleanupBtn.addEventListener("click", async () => {
 
     transcriptArea.value = cleaned;
     if (lineModeActive) {
-      setLineStateFromTranscript(transcriptArea.value);
+      // Cleaned lines become corrections of the OCR text, to be reviewed again;
+      // lines the cleanup left alone keep their approval.
+      mergeTranscriptIntoLineState(transcriptArea.value);
       currentLineIndex = 0;
       renderLineMode();
     }
@@ -5831,6 +6052,7 @@ runAiCleanupBtn.addEventListener("click", async () => {
 });
 
 structureAssistBtn.addEventListener("click", () => {
+  syncLineEdits();
   const text = transcriptArea.value.trim();
   if (!text) {
     setStatus("Add transcript text before structure assist.");
@@ -5840,7 +6062,7 @@ structureAssistBtn.addEventListener("click", () => {
   const structured = structureAssistLocal(transcriptArea.value);
   transcriptArea.value = structured;
   if (lineModeActive) {
-    setLineStateFromTranscript(transcriptArea.value);
+    mergeTranscriptIntoLineState(transcriptArea.value);
     currentLineIndex = 0;
     renderLineMode();
   }
@@ -5963,9 +6185,12 @@ lineEditArea.addEventListener("input", () => {
     updateReviewProgress();
   }
   if (/\r|\n/.test(lineEditArea.value)) {
-    lineEditArea.value = lineEditArea.value.replace(/\r?\n+/g, " ").replace(/\s{2,}/g, " ");
+    lineEditArea.value = lineEditArea.value.replace(/\r?\n+/g, " ");
   }
   if (lineModeActive) {
+    // Keep the line model and the transcript current, so autosave and export
+    // always carry what is on screen.
+    syncLineEdits();
     followTypingFocus(currentLineIndex, sourceLines.length);
   }
 });
@@ -6533,13 +6758,19 @@ if (uiProfile.configured) {
   applyUiProfileToControls();
 }
 loadApiKey();
-restoreSession();
+const sessionRestored = restoreSession();
 probeLocalEngines().then(maybeOfferComponents);
 deskewAngle = Number(deskewAngleRange.value) || 0;
 deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
 refreshProjectSelect();
+// The autosave holds the newest work, including edits made after the project
+// was last saved by name; loading the saved project on top would undo them.
+// Only the project's name is taken over then.
 const rememberedProject = localStorage.getItem(ACTIVE_PROJECT_KEY);
-if (rememberedProject) {
+if (rememberedProject && sessionRestored) {
+  if (projectNameInput) projectNameInput.value = rememberedProject;
+  if (projectSelect && getProjectStore()[rememberedProject]) projectSelect.value = rememberedProject;
+} else if (rememberedProject) {
   loadProjectByName(rememberedProject);
 }
 if (projectNameInput && (!projectNameInput.value.trim() || projectNameInput.value === "Untitled Project")) {
