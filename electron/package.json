@@ -15,7 +15,8 @@
       "preload.js",
       "../index.html",
       "../styles.css",
-      "../app.js"
+      "../app.js",
+      "../fonts/**/*"
     ],
     "win": {
       "target": "nsis"

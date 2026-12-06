@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T19:43:53Z",
+  "title": "Design System: Textgranskning",
+  "extensions": {
+    "colorMeta": {
+      "ground": { "role": "neutral", "displayName": "Cool Ground", "canonical": "#e9ecef", "tonalRamp": ["#151515", "#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#d5dae0", "#e9ecef", "#f6f7f9"] },
+      "ground-deep": { "role": "neutral", "displayName": "Deep Ground", "canonical": "#dde1e6", "tonalRamp": ["#151515", "#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#c9cfd6", "#dde1e6", "#eef0f3"] },
+      "paper": { "role": "neutral", "displayName": "Galley Paper", "canonical": "#ffffff", "tonalRamp": ["#151515", "#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#d5dae0", "#f6f7f9", "#ffffff"] },
+      "paper-2": { "role": "neutral", "displayName": "Paper Shade", "canonical": "#f6f7f9", "tonalRamp": ["#151515", "#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#d5dae0", "#eceff2", "#f6f7f9"] },
+      "ink": { "role": "neutral", "displayName": "Ink Black", "canonical": "#151515", "tonalRamp": ["#0b0b0b", "#151515", "#2c2c2c", "#4a4a4a", "#6e6e6e", "#9a9a9a", "#c8c8c8", "#ededed"] },
+      "ink-2": { "role": "neutral", "displayName": "Slate", "canonical": "#4e5660", "tonalRamp": ["#1c2026", "#2c3138", "#3d444d", "#4e5660", "#6b7480", "#9aa3ad", "#c9cfd6", "#eceff2"] },
+      "ink-3": { "role": "neutral", "displayName": "Pewter", "canonical": "#6b7480", "tonalRamp": ["#1c2026", "#2c3138", "#4e5660", "#6b7480", "#8a929c", "#aab1b9", "#ccd1d7", "#eceff2"] },
+      "rule": { "role": "neutral", "displayName": "Hairline", "canonical": "#d5dae0", "tonalRamp": ["#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#b9c0c8", "#d5dae0", "#e5e8ec", "#f6f7f9"] },
+      "rule-soft": { "role": "neutral", "displayName": "Faint Rule", "canonical": "#eceff2", "tonalRamp": ["#2c3138", "#4e5660", "#6b7480", "#9aa3ad", "#c9cfd6", "#dde1e6", "#eceff2", "#f6f7f9"] },
+      "rule-strong": { "role": "neutral", "displayName": "Strong Rule", "canonical": "#9aa3ad", "tonalRamp": ["#1c2026", "#2c3138", "#4b525b", "#6b7480", "#9aa3ad", "#b9c0c8", "#d5dae0", "#eceff2"] },
+      "red": { "role": "secondary", "displayName": "Proofreader's Red", "canonical": "#c8102e", "tonalRamp": ["#4a0611", "#7a0a1c", "#a50d26", "#c8102e", "#e0566b", "#f0a3ae", "#f8d3d9", "#fcebee"] },
+      "red-ink": { "role": "secondary", "displayName": "Red Pencil Ink", "canonical": "#a50d26", "tonalRamp": ["#4a0611", "#7a0a1c", "#a50d26", "#c8102e", "#e0566b", "#f0a3ae", "#f8d3d9", "#fcebee"] },
+      "red-tint": { "role": "secondary", "displayName": "Red Wash", "canonical": "#fcebee", "tonalRamp": ["#4a0611", "#7a0a1c", "#a50d26", "#c8102e", "#e0566b", "#f0a3ae", "#f8d3d9", "#fcebee"] },
+      "blue": { "role": "primary", "displayName": "Blue Pencil", "canonical": "#1d5fa8", "tonalRamp": ["#0b2747", "#123b6a", "#174d89", "#1d5fa8", "#4f86c6", "#94b7e0", "#cfe0f5", "#e8f0fa"] },
+      "blue-ink": { "role": "primary", "displayName": "Blue Pencil Ink", "canonical": "#174d89", "tonalRamp": ["#0b2747", "#123b6a", "#174d89", "#1d5fa8", "#4f86c6", "#94b7e0", "#cfe0f5", "#e8f0fa"] },
+      "blue-tint": { "role": "primary", "displayName": "Blue Wash", "canonical": "#e8f0fa", "tonalRamp": ["#0b2747", "#123b6a", "#174d89", "#1d5fa8", "#4f86c6", "#94b7e0", "#cfe0f5", "#e8f0fa"] },
+      "topbar": { "role": "neutral", "displayName": "Top Bar Ink", "canonical": "#151515", "tonalRamp": ["#0b0b0b", "#151515", "#232323", "#2a2a2a", "#3a3a3a", "#555555", "#c9cdd2", "#ffffff"] },
+      "topbar-text": { "role": "neutral", "displayName": "Top Bar Text", "canonical": "#ffffff", "tonalRamp": ["#151515", "#3a3a3a", "#555555", "#8a8f95", "#c9cdd2", "#e3e6e9", "#f3f4f6", "#ffffff"] },
+      "topbar-muted": { "role": "neutral", "displayName": "Top Bar Muted", "canonical": "#c9cdd2", "tonalRamp": ["#151515", "#3a3a3a", "#555555", "#8a8f95", "#aab0b6", "#c9cdd2", "#e3e6e9", "#f3f4f6"] }
+    },
+    "typographyMeta": {
+      "brand": { "displayName": "Brand", "purpose": "Product name in the top bar only." },
+      "headline": { "displayName": "Headline", "purpose": "Modal titles." },
+      "title": { "displayName": "Title", "purpose": "Pane titles (Källa, Avdrag)." },
+      "body": { "displayName": "Body", "purpose": "Base interface text." },
+      "control": { "displayName": "Control", "purpose": "Buttons, inputs, step tabs, margin marks; 600 on primary and selected states." },
+      "label": { "displayName": "Label", "purpose": "Helper text, block row meta, status bar, line-editor meta row." },
+      "column-head": { "displayName": "Column Head", "purpose": "Uppercase galley column header (Rad / Text / Marginal) only." },
+      "galley-text": { "displayName": "Galley Text", "purpose": "Each transcribed galley line; character-exact monospace." },
+      "editor-text": { "displayName": "Editor Text", "purpose": "The active line's editor; the largest type on screen." }
+    },
+    "shadows": [
+      { "name": "menu-lift", "value": "0 10px 28px rgba(21, 21, 21, 0.16), 0 2px 6px rgba(21, 21, 21, 0.08)", "purpose": "Dropdown menu panels." },
+      { "name": "page-lift", "value": "0 3px 12px rgba(21, 21, 21, 0.18)", "purpose": "The scan image lifted off its well." },
+      { "name": "modal-lift", "value": "0 24px 60px rgba(0, 0, 0, 0.28), 0 4px 12px rgba(0, 0, 0, 0.12)", "purpose": "Modal cards over a 50% ink scrim." }
+    ],
+    "motion": [
+      { "name": "state-change", "value": "120ms ease-out", "purpose": "Background, border and colour changes on controls." },
+      { "name": "mark-land", "value": "320ms cubic-bezier(0.2, 0.8, 0.2, 1)", "purpose": "Approval mark slides in 0.5rem from the left into the margin of the line just approved." },
+      { "name": "scan-zoom", "value": "140ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Scan image zoom transform." },
+      { "name": "reduced-motion", "value": "none", "purpose": "All transitions and animations are disabled under prefers-reduced-motion: reduce." }
+    ],
+    "breakpoints": [
+      { "name": "narrow-galley", "value": "1280px" },
+      { "name": "stacked-panes", "value": "1100px" },
+      { "name": "compact", "value": "720px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one black action per context, e.g. Godkänn rad.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M3 8.5l3.2 3L13 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Godkänn rad</button>",
+      "css": ".ds-btn-primary { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; font-weight: 600; min-height: 2.5rem; padding: 0 0.875rem; display: inline-flex; align-items: center; gap: 0.5rem; background: var(--ink, #151515); border: 1px solid var(--ink, #151515); color: #fff; border-radius: 6px; cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out; } .ds-btn-primary:hover { background: #2c2c2c; border-color: #2c2c2c; } .ds-btn-primary:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined paper button for ordinary actions.",
+      "html": "<button class=\"ds-btn-secondary\">Visa hela texten</button>",
+      "css": ".ds-btn-secondary { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; font-weight: 500; min-height: 2.5rem; padding: 0 0.875rem; background: var(--paper, #fff); border: 1px solid var(--rule-strong, #9aa3ad); color: var(--ink, #151515); border-radius: 6px; cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out; } .ds-btn-secondary:hover { background: var(--paper-2, #f6f7f9); border-color: var(--ink-3, #6b7480); } .ds-btn-secondary:active { background: var(--ground, #e9ecef); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Reject Button",
+      "kind": "button",
+      "refersTo": "button-reject",
+      "description": "Red-pencil outline for Underkänn; fills Red Wash on hover.",
+      "html": "<button class=\"ds-btn-reject\">Underkänn</button>",
+      "css": ".ds-btn-reject { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; font-weight: 500; min-height: 2.5rem; padding: 0 0.875rem; background: var(--paper, #fff); border: 1px solid var(--red, #c8102e); color: var(--red-ink, #a50d26); border-radius: 6px; cursor: pointer; transition: background-color 120ms ease-out; } .ds-btn-reject:hover { background: var(--red-tint, #fcebee); } .ds-btn-reject:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Quiet Menu Trigger",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Labelled disclosure trigger with SVG chevron (Mer, Rensa).",
+      "html": "<button class=\"ds-btn-quiet\">Mer<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M4 6l4 4 4-4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>",
+      "css": ".ds-btn-quiet { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; font-weight: 500; min-height: 2.5rem; padding: 0 0.875rem; display: inline-flex; align-items: center; gap: 0.5rem; background: transparent; border: 1px solid transparent; color: var(--ink-2, #4e5660); border-radius: 6px; cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out; } .ds-btn-quiet:hover { background: var(--paper-2, #f6f7f9); border-color: var(--rule, #d5dae0); color: var(--ink, #151515); } .ds-btn-quiet:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-text",
+      "description": "Paper field with blue focus border and soft blue outline.",
+      "html": "<input class=\"ds-input\" type=\"text\" value=\"Namnlöst projekt\" />",
+      "css": ".ds-input { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; min-height: 2.5rem; padding: 0 0.75rem; border: 1px solid var(--rule-strong, #9aa3ad); border-radius: 6px; background: var(--paper, #fff); color: var(--ink, #151515); } .ds-input:focus { border-color: var(--blue, #1d5fa8); outline: 2px solid rgba(29, 95, 168, 0.25); outline-offset: 0; }"
+    },
+    {
+      "name": "Step Tabs",
+      "kind": "nav",
+      "refersTo": "step-tab",
+      "description": "Numbered step tabs on the black top bar; selected tab becomes white paper.",
+      "html": "<nav class=\"ds-steps\"><button class=\"ds-step is-done\"><span class=\"ds-step-no\">3</span>Tolka text</button><button class=\"ds-step is-active\"><span class=\"ds-step-no\">4</span>Granska</button><button class=\"ds-step\"><span class=\"ds-step-no\">5</span>Exportera</button></nav>",
+      "css": ".ds-steps { display: flex; gap: 0.25rem; padding: 0.5rem 1rem; background: #151515; } .ds-step { font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); font-size: 0.9375rem; font-weight: 500; min-height: 2.5rem; padding: 0 0.875rem 0 0.5rem; display: inline-flex; align-items: center; gap: 0.5rem; background: transparent; border: 1px solid transparent; border-radius: 6px; color: #c9cdd2; cursor: pointer; } .ds-step:hover { background: #2a2a2a; color: #fff; } .ds-step:focus-visible { outline: 2px solid #1d5fa8; outline-offset: 2px; } .ds-step-no { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1.5px solid currentColor; font-size: 0.75rem; font-weight: 700; font-variant-numeric: tabular-nums; } .ds-step.is-active { background: #fff; color: #151515; font-weight: 600; } .ds-step.is-active .ds-step-no { background: #151515; border-color: #151515; color: #fff; } .ds-step.is-done .ds-step-no { background: #c9cdd2; border-color: #c9cdd2; color: #151515; }"
+    },
+    {
+      "name": "Galley Lines with Proof Marks",
+      "kind": "custom",
+      "refersTo": "galley-line-active",
+      "description": "Signature: numbered galley lines with margin proof marks set as words.",
+      "html": "<ol class=\"ds-galley\"><li class=\"ds-gl\"><span class=\"ds-gl-no\">5</span><span class=\"ds-gl-text\">fanns de <ins>ſom</ins> med oro ſågo på ſaken,</span><span class=\"ds-gl-margin\"><span class=\"ds-fix\"><del>fom</del> → ſom</span><span class=\"ds-todo\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg>Ej granskad</span></span></li><li class=\"ds-gl is-ok\"><span class=\"ds-gl-no\">6</span><span class=\"ds-gl-text\">men regeringens förſlag vann bifall</span><span class=\"ds-gl-margin\"><span class=\"ds-ok\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M3 8.5l3.2 3L13 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Godkänd</span></span></li><li class=\"ds-gl is-rejected\"><span class=\"ds-gl-no\">7</span><span class=\"ds-gl-text\">med 142 röster mot 87.</span><span class=\"ds-gl-margin\"><span class=\"ds-rej\">Underkänd</span></span></li></ol>",
+      "css": ".ds-galley { list-style: none; margin: 0; padding: 0; background: #fff; font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); } .ds-gl { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr) 15rem; border-bottom: 1px solid var(--rule-soft, #eceff2); cursor: pointer; } .ds-gl:hover { background: var(--paper-2, #f6f7f9); } .ds-gl-no { padding: 0.5rem 0.75rem 0.5rem 0; text-align: right; font-size: 0.8125rem; line-height: 1.5rem; color: var(--ink-2, #4e5660); font-variant-numeric: tabular-nums; border-right: 1px solid var(--rule, #d5dae0); } .ds-gl.is-ok .ds-gl-no { color: var(--blue-ink, #174d89); } .ds-gl-text { padding: 0.5rem 1rem; font: 400 1rem/1.5rem var(--font-text, 'Noto Sans Mono', 'Cascadia Mono', monospace); color: var(--ink, #151515); } .ds-gl-text ins { text-decoration: underline 2px var(--red, #c8102e); text-underline-offset: 4px; } .ds-gl.is-rejected .ds-gl-text { color: var(--ink-3, #6b7480); text-decoration: line-through 1.5px var(--red, #c8102e); } .ds-gl-margin { border-left: 1px solid var(--rule, #d5dae0); padding: 0.5rem 0.75rem; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; font-size: 0.9375rem; line-height: 1.5rem; color: var(--ink-2, #4e5660); } .ds-fix { color: var(--red-ink, #a50d26); font-family: var(--font-text, 'Noto Sans Mono', monospace); } .ds-fix del { text-decoration: line-through 1.5px; } .ds-todo, .ds-ok { display: inline-flex; align-items: center; gap: 0.25rem; } .ds-ok { color: var(--blue-ink, #174d89); font-weight: 600; } .ds-rej { color: var(--red-ink, #a50d26); font-weight: 600; text-decoration: line-through 2px; }"
+    },
+    {
+      "name": "Active Line Editor",
+      "kind": "custom",
+      "refersTo": "line-editor",
+      "description": "Signature: the active galley line expanded in place into the large mono editor with its decision row.",
+      "html": "<div class=\"ds-active\"><span class=\"ds-active-no\">8</span><div class=\"ds-editor\"><div class=\"ds-meta\">Block 2 / 3 · rad 1 / 5 · Typ: Underrubrik · Ej granskad</div><textarea class=\"ds-edit\" rows=\"1\">Från landsorten</textarea><div class=\"ds-actions\"><button class=\"ds-a-primary\">Godkänn rad</button><button class=\"ds-a-reject\">Underkänn</button><button class=\"ds-a-quiet\">Föregående</button><button class=\"ds-a-quiet\">Nästa</button></div></div></div>",
+      "css": ".ds-active { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); background: var(--blue-tint, #e8f0fa); box-shadow: inset 0 1px 0 var(--blue, #1d5fa8), inset 0 -1px 0 var(--blue, #1d5fa8); font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); } .ds-active-no { padding: 0.75rem 0.75rem 0 0; text-align: right; font-size: 0.8125rem; font-weight: 700; color: var(--blue-ink, #174d89); border-right: 1px solid var(--blue, #1d5fa8); } .ds-editor { display: grid; gap: 0.625rem; padding: 0.75rem 1rem 0.875rem; } .ds-meta { font-size: 0.8125rem; color: var(--ink-2, #4e5660); font-variant-numeric: tabular-nums; } .ds-edit { width: 100%; min-height: 3.25rem; resize: none; font: 500 1.3125rem/1.5 var(--font-text, 'Noto Sans Mono', 'Cascadia Mono', monospace); padding: 0.625rem 0.75rem; border: 1.5px solid var(--rule-strong, #9aa3ad); border-radius: 6px; background: #fff; color: var(--ink, #151515); } .ds-edit:focus { border-color: var(--blue, #1d5fa8); outline: 2px solid rgba(29, 95, 168, 0.25); outline-offset: 0; } .ds-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; } .ds-actions button { font: inherit; font-size: 0.9375rem; font-weight: 500; min-height: 2.5rem; padding: 0 0.875rem; border-radius: 6px; cursor: pointer; } .ds-a-primary { background: #151515; border: 1px solid #151515; color: #fff; font-weight: 600 !important; } .ds-a-primary:hover { background: #2c2c2c; } .ds-a-reject { background: #fff; border: 1px solid var(--red, #c8102e); color: var(--red-ink, #a50d26); } .ds-a-reject:hover { background: var(--red-tint, #fcebee); } .ds-a-quiet { background: transparent; border: 1px solid transparent; color: var(--ink-2, #4e5660); padding-inline: 0.5rem !important; } .ds-a-quiet:hover { background: #f6f7f9; border-color: #d5dae0; color: #151515; } .ds-actions button:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; }"
+    },
+    {
+      "name": "Block List Row",
+      "kind": "card",
+      "refersTo": "block-row",
+      "description": "Reading-order block row: number badge, worded label and edit count, move pair and a separated delete.",
+      "html": "<div class=\"ds-block\"><span class=\"ds-block-num\">1</span><span class=\"ds-block-info\"><strong>Block 1</strong><span class=\"ds-block-edited\">3 rättade rader</span></span><div class=\"ds-block-actions\"><button title=\"Flytta upp\" aria-label=\"Flytta upp\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M8 13V3M4 7l4-4 4 4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><button title=\"Flytta ned\" aria-label=\"Flytta ned\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M8 3v10M4 9l4 4 4-4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><button class=\"del\" title=\"Ta bort\" aria-label=\"Ta bort\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M4 4l8 8M12 4l-8 8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\"/></svg></button></div></div>",
+      "css": ".ds-block { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.375rem 0.5rem; width: 11rem; padding: 0.5rem; border: 1px solid var(--rule, #d5dae0); border-radius: 6px; background: #fff; font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); } .ds-block:hover { border-color: var(--rule-strong, #9aa3ad); } .ds-block-num { width: 1.625rem; height: 1.625rem; border-radius: 50%; display: grid; place-items: center; background: var(--blue, #1d5fa8); color: #fff; font-size: 0.8125rem; font-weight: 700; } .ds-block-info { display: grid; line-height: 1.3; font-size: 0.9375rem; color: var(--ink, #151515); } .ds-block-edited { font-size: 0.8125rem; font-weight: 600; color: var(--red-ink, #a50d26); } .ds-block-actions { grid-column: 1 / -1; display: flex; gap: 0.25rem; } .ds-block-actions button { width: 2.5rem; min-height: 2.5rem; padding: 0; display: grid; place-items: center; background: #fff; border: 1px solid var(--rule, #d5dae0); border-radius: 6px; color: var(--ink-2, #4e5660); cursor: pointer; } .ds-block-actions button:hover { background: var(--ground, #e9ecef); color: var(--ink, #151515); } .ds-block-actions button:focus-visible { outline: 2px solid var(--blue, #1d5fa8); outline-offset: 2px; } .ds-block-actions .del { margin-left: auto; color: var(--red-ink, #a50d26); } .ds-block-actions .del:hover { background: var(--red-tint, #fcebee); border-color: var(--red, #c8102e); }"
+    },
+    {
+      "name": "Reading Guide and Ignore Hatch",
+      "kind": "custom",
+      "refersTo": "reading-guide-tag",
+      "description": "Signature scan overlays: the blue one-line reading band with its Rad N tag, and the red hatched ignore area.",
+      "html": "<div class=\"ds-scan\"><div class=\"ds-ignore\"></div><div class=\"ds-guide\"><span class=\"ds-guide-no\">Rad 8</span></div></div>",
+      "css": ".ds-scan { position: relative; width: 22rem; height: 9rem; margin-left: 4rem; background: #f3ecdd; font-family: var(--font-ui, 'Public Sans', 'Segoe UI', sans-serif); } .ds-ignore { position: absolute; left: 1rem; top: 1rem; width: 7rem; height: 3rem; border: 2px solid var(--red, #c8102e); background: repeating-linear-gradient(135deg, rgba(200, 16, 46, 0.26) 0 2px, rgba(200, 16, 46, 0.08) 2px 9px); } .ds-guide { position: absolute; left: 0; right: 0; top: 5rem; height: 1.75rem; background: rgba(29, 95, 168, 0.13); border-top: 2px solid var(--blue, #1d5fa8); border-bottom: 2px solid var(--blue, #1d5fa8); box-sizing: border-box; pointer-events: none; } .ds-guide-no { position: absolute; right: calc(100% + 6px); top: 50%; transform: translateY(-50%); height: 1.5rem; padding: 0 0.5rem; display: inline-flex; align-items: center; border-radius: 999px; background: var(--blue, #1d5fa8); color: #fff; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Korrekturavdraget (the galley proof)",
+    "overview": "The transcript is a galley proof. Every line of OCR text sits in a numbered galley column with a margin beside it, and that margin carries the proofreader's marks: what was corrected (red pencil, old struck through, arrow, new) and whether the line is approved (blue pencil tick and the word \"Godkänd\"). The scan sits beside the galley at all times, with a blue reading band showing exactly which printed line is being proofed. The interface is the proofreader's desk, not a SaaS dashboard: white galley paper on a cool grey ground, ink-black type and top bar, and two pencils, used only for what a proofreader would use them for.\n\nThe density is that of a working tool used in long sessions by archive reviewers, genealogists (many of them older) and OCR developers. Targets are large (2.5rem controls, 2.75rem in large-text mode), every action is a word, and only the current step's tools are visible. Five numbered steps (Bild, Områden, Tolka text, Granska, Exportera) carry the user through the job; secondary tools live in labelled \"Mer\" and \"Rensa\" menus rather than in an icon toolbar. The rejected category default is an icon toolbar over two undifferentiated panes with a properties sidebar.\n\nMotion is almost absent. The one designed moment is the approval mark landing in the margin (a 320ms slide-in) after Enter approves a line and the editor moves to the next. Everything else is a short state change (120ms colour, 140ms scan zoom), and all motion turns off under reduced motion.",
+    "keyCharacteristics": [
+      "Galley of numbered lines in three columns: Rad | Text | Marginal.",
+      "Proof marks in the margin, set as typeset words with a small SVG glyph; state is never colour alone.",
+      "Red pencil means correction, removal, ignore and reject. Blue pencil means approval, reading order and focus. Nothing else gets colour.",
+      "Transcribed text is always monospaced (Noto Sans Mono) so every character, including ſ and ligatures, is visible and countable.",
+      "One black primary button per context; everything else is outlined or quiet.",
+      "Black top bar with numbered step tabs; a white context bar shows only the active step's tools.",
+      "Swedish by default, English switchable; every visible string comes from the i18n dictionary."
+    ],
+    "rules": [
+      { "name": "The Two Pencils Rule", "body": "Red is only ever correction, removal, ignore or reject. Blue is only ever approval, reading order or focus. No third accent, no decorative use of either, no green for success.", "section": "colors" },
+      { "name": "The Never Colour Alone Rule", "body": "Every state that has a colour also has a word or a shape: \"Godkänd\" with a tick, \"Ej granskad\" with a ring, \"Underkänd\" struck through, a correction as struck old text → new text, ignore areas hatched as well as red.", "section": "colors" },
+      { "name": "The Character-Exact Rule", "body": "Transcribed text (galley lines, the editor, correction marks, the raw transcript, OCR analysis) is always set in the text font. Interface text is never set in it, except key caps.", "section": "typography" },
+      { "name": "The Floating Things Only Rule", "body": "A shadow means the element floats (menu, modal, the scan page). Panes, cards, rows and buttons never get one.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep red for correction, removal, ignore and reject, and blue for approval, reading order and focus (The Two Pencils Rule).",
+      "Do pair every coloured state with a word or shape: \"Godkänd\" + tick, \"Ej granskad\" + ring, \"Underkänd\" struck, old → new struck (The Never Colour Alone Rule).",
+      "Do set every piece of transcribed text in Noto Sans Mono and every piece of interface in Public Sans.",
+      "Do give each context exactly one black primary button, and label every action with a word; secondary actions go in a labelled \"Mer ▾\" menu.",
+      "Do show only the active step's tools in the context bar.",
+      "Do keep every target at the control height token (2.5rem, 2.75rem in large text) and let large-text mode scale the whole interface through the root size.",
+      "Do use the red diagonal hatch for ignore areas on the scan; it is a proofreader's delete mark and carries meaning.",
+      "Do make scan annotations passive in the review step: 1px dashed outlines, no labels or handles over the print.",
+      "Do route every visible string through t(), Swedish first.",
+      "Do keep high-contrast mode a darkening of the same roles, not a new palette."
+    ],
+    "donts": [
+      "Don't add a third accent colour, a success green, or decorative tints of red or blue.",
+      "Don't put shadows on panes, rows, bars or buttons; shadows are for menus, modals and the scan page only.",
+      "Don't build an icon toolbar; primary and step actions are never unlabeled icons.",
+      "Don't set interface chrome in the monospace or the transcription in the sans.",
+      "Don't let the reading guide, labels or handles cover the printed line being proofed.",
+      "Don't animate anything beyond the approval mark landing, the scan zoom and short (120–140ms) state transitions, and never ignore reduced motion."
+    ]
+  }
+}
