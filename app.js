@@ -2,6 +2,9 @@ const STORAGE_KEY = "newspaperTranscriberSessionV4";
 const PROJECTS_KEY = "newspaperTranscriberProjectsV1";
 const ACTIVE_PROJECT_KEY = "newspaperTranscriberActiveProjectV1";
 const UI_PROFILE_KEY = "newspaperTranscriberUiProfileV1";
+// The API key is stored on its own, never inside session/project state, so it
+// is not duplicated into every saved project or written into exported .json files.
+const API_KEY_STORAGE_KEY = "newspaperTranscriberApiKeyV1";
 const DEFAULT_LINE_MODE = true;
 const OCR_QUALITY_FIRST = true;
 const OCR_SWEDISH_BIAS = true;
@@ -685,7 +688,6 @@ function getAppState() {
     currentImageName,
     sourceImageData: scanImage.src && scanImage.src.startsWith("data:") ? scanImage.src : "",
     apiModel: modelInput.value,
-    apiKey: apiKeyInput.value,
     clipCount,
     enhancements: getEnhancementState(),
     excludeRects,
@@ -710,7 +712,12 @@ function applyAppState(state) {
   clipCount = Number(state.clipCount) || 0;
 
   modelInput.value = state.apiModel || "gpt-4.1-mini";
-  apiKeyInput.value = state.apiKey || "";
+  // Legacy state (older autosaves/projects) may still carry a key: adopt it once
+  // into the dedicated storage, but never let a project overwrite or clear the key.
+  if (typeof state.apiKey === "string" && state.apiKey.trim() && !apiKeyInput.value.trim()) {
+    apiKeyInput.value = state.apiKey.trim();
+    saveApiKey();
+  }
 
   if (state.enhancements) {
     invertToggle.checked = Boolean(state.enhancements.invert);
@@ -771,6 +778,65 @@ function applyAppState(state) {
   setOcrReport(ocrRunReport);
   if (state.transcript) {
     setStatus("State loaded.");
+  }
+}
+
+function saveApiKey() {
+  try {
+    const key = apiKeyInput.value.trim();
+    if (key) {
+      localStorage.setItem(API_KEY_STORAGE_KEY, key);
+    } else {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    setStatus("Could not store API key locally.");
+  }
+}
+
+function loadApiKey() {
+  apiKeyInput.value = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
+  migrateLegacyApiKeys();
+}
+
+// Older versions stored the key inside the autosave and every saved project.
+// Move it to the dedicated key and strip it from all stored state.
+function migrateLegacyApiKeys() {
+  let legacyKey = "";
+  try {
+    const rawSession = localStorage.getItem(STORAGE_KEY);
+    if (rawSession) {
+      const session = JSON.parse(rawSession);
+      if (session && typeof session === "object" && "apiKey" in session) {
+        legacyKey = legacyKey || String(session.apiKey || "").trim();
+        delete session.apiKey;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      }
+    }
+  } catch {
+    // Invalid autosave is handled by restoreSession().
+  }
+
+  const store = getProjectStore();
+  let storeChanged = false;
+  Object.values(store).forEach((project) => {
+    if (project && project.state && typeof project.state === "object" && "apiKey" in project.state) {
+      legacyKey = legacyKey || String(project.state.apiKey || "").trim();
+      delete project.state.apiKey;
+      storeChanged = true;
+    }
+  });
+  if (storeChanged) {
+    try {
+      setProjectStore(store);
+    } catch {
+      // Leave the store as is if it cannot be rewritten.
+    }
+  }
+
+  if (legacyKey && !apiKeyInput.value.trim()) {
+    apiKeyInput.value = legacyKey;
+    saveApiKey();
   }
 }
 
@@ -899,7 +965,6 @@ function createNewProject() {
     currentImageName: "",
     sourceImageData: "",
     apiModel: modelInput.value || "gpt-4.1-mini",
-    apiKey: apiKeyInput.value || "",
     clipCount: 0,
     enhancements: { invert: false, grayscale: false, brightness: 100, contrast: 100, threshold: 0 },
     excludeRects: [],
@@ -3776,7 +3841,7 @@ transcriptArea.addEventListener("click", () => {
 transcriptArea.addEventListener("keyup", () => {
   followTypingFocus(getCurrentCaretLineIndex(transcriptArea));
 });
-apiKeyInput.addEventListener("input", scheduleSave);
+apiKeyInput.addEventListener("input", saveApiKey);
 modelInput.addEventListener("input", scheduleSave);
 ocrLangSelect.addEventListener("change", scheduleSave);
 psmSelect.addEventListener("change", scheduleSave);
@@ -3966,6 +4031,24 @@ clearBtn.addEventListener("click", () => {
   scheduleSave();
 });
 
+function isTextEntryTarget(target) {
+  if (!target || !(target instanceof Element)) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const tag = target.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (tag === "INPUT") {
+    const type = (target.getAttribute("type") || "text").toLowerCase();
+    return !["checkbox", "radio", "range", "button", "submit", "reset", "file", "color"].includes(type);
+  }
+  return false;
+}
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && editorSettingsModal && !editorSettingsModal.classList.contains("hidden")) {
     closeEditorSettingsModal();
@@ -3977,7 +4060,12 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if ((event.key === "Delete" || event.key === "Backspace") && selectedAnnotation && activeTool === "none") {
+  if (
+    (event.key === "Delete" || event.key === "Backspace") &&
+    selectedAnnotation &&
+    activeTool === "none" &&
+    !isTextEntryTarget(event.target)
+  ) {
     event.preventDefault();
     if (selectedAnnotation.type === "exclude") {
       removeAnnotation(selectedAnnotation, "Selected ignore area removed.");
@@ -4005,7 +4093,9 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (event.ctrlKey && event.key === "Enter") {
+  // The line editor's own Enter handler already saved and advanced (it calls
+  // preventDefault); handling it here too would skip a line.
+  if (event.ctrlKey && event.key === "Enter" && !event.defaultPrevented) {
     event.preventDefault();
     saveCurrentLineEdit();
     buildTranscriptFromLines();
@@ -4027,6 +4117,7 @@ applyUiProfile();
 if (uiProfile.configured) {
   applyUiProfileToControls();
 }
+loadApiKey();
 restoreSession();
 deskewAngle = Number(deskewAngleRange.value) || 0;
 deskewAngleLabel.textContent = `${deskewAngle.toFixed(1)}°`;
