@@ -9,6 +9,7 @@
   <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script defer src="page-xml.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body data-step="1">
@@ -106,6 +107,8 @@
 
     <div class="step-panel" data-step-panel="3" hidden>
       <button id="runOcrBtn" type="button" class="primary">Run OCR Assist</button>
+      <button id="importPageXmlBtn" type="button" data-i18n="btn.importPageXml">Importera PAGE XML</button>
+      <input id="pageXmlInput" type="file" accept=".xml,application/xml,text/xml" hidden />
       <div id="typefaceGroup" class="typeface-group">
         <label class="field"><span data-i18n="typeface.label">Typsnitt</span>
           <select id="typefaceSelect">
@@ -232,6 +235,10 @@
       </details>
 
       <div id="lineModePanel" class="line-mode-panel hidden">
+        <div id="textSourceNote" class="source-note" hidden>
+          <p class="source-note-line"><span data-i18n="source.label">Text från</span> <strong id="textSourceEngine"></strong> <span id="textSourceFile" class="source-note-file"></span></p>
+          <ul id="textSourceNotes" class="source-note-list"></ul>
+        </div>
         <div class="galley-head">
           <strong id="lineModeCount">Rad 0 / 0</strong>
           <span id="lineShortcutsText" class="shortcuts"></span>

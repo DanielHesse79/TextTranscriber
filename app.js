@@ -157,6 +157,12 @@ const langSvBtn = document.getElementById("langSvBtn");
 const langEnBtn = document.getElementById("langEnBtn");
 const lineEditorEl = document.getElementById("lineEditor");
 const lineStatusIndicator = document.getElementById("lineStatusIndicator");
+const importPageXmlBtn = document.getElementById("importPageXmlBtn");
+const pageXmlInput = document.getElementById("pageXmlInput");
+const textSourceNote = document.getElementById("textSourceNote");
+const textSourceEngine = document.getElementById("textSourceEngine");
+const textSourceFile = document.getElementById("textSourceFile");
+const textSourceNotes = document.getElementById("textSourceNotes");
 
 let currentImageUrl = "";
 let currentImageName = "";
@@ -183,6 +189,12 @@ let lineKinds = [];
 let lineBlockRefs = [];
 // Review state per line: "todo" (not reviewed), "ok" (approved), "rejected".
 let lineStatus = [];
+// Per-line geometry from an imported PAGE XML file (null where unknown):
+// { id, regionId, coords, baseline, bbox }. coords/baseline are the PAGE points
+// strings verbatim (PAGE image space); bbox is in the loaded image's pixels.
+let lineGeometry = [];
+// Where the line text came from, e.g. { kind: "page-xml", engine: "Transkribus · ..." }.
+let textSource = null;
 let lastApprovedIndex = -1;
 let activeStep = 1;
 let currentLineIndex = 0;
@@ -244,6 +256,26 @@ const translations = {
     "btn.resetImageTools": "Reset adjustments",
     "btn.detectStraighten": "Detect angle",
     "btn.runOcrAssist": "Read text (OCR)",
+    "btn.importPageXml": "Import PAGE XML",
+    "source.label": "Text from",
+    "source.unknownEngine": "unknown engine (PAGE XML)",
+    "pagexml.needImage": "Load the page image first, then import its PAGE XML.",
+    "pagexml.failed": "Could not read the PAGE XML file: {reason}",
+    "pagexml.err.xml": "the file is not well-formed XML.",
+    "pagexml.err.notPage": "it has no PAGE Page element.",
+    "pagexml.noLines": "The PAGE XML file contains no text lines.",
+    "pagexml.done": "Imported {lines} lines in {blocks} blocks from {engine}.",
+    "pagexml.note.size": "The PAGE file describes a {pw} × {ph} px image; the loaded image is {iw} × {ih} px. Line positions were scaled to fit.",
+    "pagexml.note.aspect": "The proportions differ as well, so line positions may be off. Check that this is the right image.",
+    "pagexml.note.noSize": "The PAGE file gives no image size; line positions are used as they are.",
+    "pagexml.note.filename": "The PAGE file belongs to the image {expected}; the loaded image is {loaded}.",
+    "pagexml.note.wordsJoined": "{count} lines had text only at word level; the words were joined with single spaces.",
+    "pagexml.note.emptyLines": "{count} lines have no text.",
+    "pagexml.note.noCoords": "{count} lines have no coordinates; the reading band shows their block instead.",
+    "pagexml.note.wordsJoined.one": "1 line had text only at word level; the words were joined with single spaces.",
+    "pagexml.note.emptyLines.one": "1 line has no text.",
+    "pagexml.note.noCoords.one": "1 line has no coordinates; the reading band shows its block instead.",
+    "confirm.importPageXml": "Replace the current lines and text order blocks with the lines from the PAGE XML file? Review marks on the current lines will be lost.",
     "btn.structureAssist": "Find headings",
     "btn.lineMode": "Line view",
     "btn.exitLineMode": "Show full text",
@@ -445,6 +477,26 @@ const translations = {
     "btn.resetImageTools": "Återställ justeringar",
     "btn.detectStraighten": "Hitta vinkel",
     "btn.runOcrAssist": "Tolka text (OCR)",
+    "btn.importPageXml": "Importera PAGE XML",
+    "source.label": "Text från",
+    "source.unknownEngine": "okänd motor (PAGE XML)",
+    "pagexml.needImage": "Ladda sidans bild först och importera sedan dess PAGE XML.",
+    "pagexml.failed": "Kunde inte läsa PAGE XML-filen: {reason}",
+    "pagexml.err.xml": "filen är inte giltig XML.",
+    "pagexml.err.notPage": "den saknar PAGE-elementet Page.",
+    "pagexml.noLines": "PAGE XML-filen innehåller inga textrader.",
+    "pagexml.done": "Importerade {lines} rader i {blocks} block från {engine}.",
+    "pagexml.note.size": "PAGE-filen beskriver en bild på {pw} × {ph} px; inladdad bild är {iw} × {ih} px. Radernas lägen har skalats om.",
+    "pagexml.note.aspect": "Proportionerna skiljer sig också, så radernas lägen kan hamna fel. Kontrollera att det är rätt bild.",
+    "pagexml.note.noSize": "PAGE-filen anger ingen bildstorlek; radernas lägen används som de är.",
+    "pagexml.note.filename": "PAGE-filen hör till bilden {expected}; inladdad bild är {loaded}.",
+    "pagexml.note.wordsJoined": "{count} rader hade text bara på ordnivå; orden fogades ihop med ett mellanslag.",
+    "pagexml.note.emptyLines": "{count} rader saknar text.",
+    "pagexml.note.noCoords": "{count} rader saknar koordinater; läsbandet visar deras block i stället.",
+    "pagexml.note.wordsJoined.one": "1 rad hade text bara på ordnivå; orden fogades ihop med ett mellanslag.",
+    "pagexml.note.emptyLines.one": "1 rad saknar text.",
+    "pagexml.note.noCoords.one": "1 rad saknar koordinater; läsbandet visar dess block i stället.",
+    "confirm.importPageXml": "Ersätta nuvarande rader och textordningsblock med raderna från PAGE XML-filen? Granskningsmarkeringar på nuvarande rader går förlorade.",
     "btn.structureAssist": "Hitta rubriker",
     "btn.lineMode": "Radvy",
     "btn.exitLineMode": "Visa hela texten",
@@ -852,6 +904,7 @@ function applyI18n() {
   if (transcriptArea) transcriptArea.placeholder = t("placeholder.transcript");
   if (lineEditArea) lineEditArea.placeholder = t("placeholder.lineEditor");
   updateTypefaceUI();
+  renderTextSourceNote();
 }
 
 function clamp(value, min, max) {
@@ -1595,6 +1648,8 @@ function getAppState() {
     lineKinds,
     lineBlockRefs,
     lineStatus,
+    lineGeometry,
+    textSource,
     currentLineIndex,
     currentImageName,
     sourceImageData: scanImage.src && scanImage.src.startsWith("data:") ? scanImage.src : "",
@@ -1685,6 +1740,9 @@ function applyAppState(state) {
   if (lineStatus.length !== editedLines.length) {
     lineStatus = editedLines.map((_, index) => lineStatus[index] || "todo");
   }
+  lineGeometry = Array.isArray(state.lineGeometry) && state.lineGeometry.length === editedLines.length ? state.lineGeometry : [];
+  textSource = state.textSource && typeof state.textSource === "object" ? state.textSource : null;
+  renderTextSourceNote();
   currentLineIndex = Number(state.currentLineIndex) || 0;
   currentImageName = state.currentImageName || "";
 
@@ -1892,6 +1950,8 @@ function createNewProject() {
     editedLines: [],
     lineKinds: [],
     lineStatus: [],
+    lineGeometry: [],
+    textSource: null,
     currentLineIndex: 0,
     currentImageName: "",
     sourceImageData: "",
@@ -2028,6 +2088,9 @@ function setLineStateFromTranscript(text) {
   editedLines = parsed.map((item) => item.text);
   lineKinds = parsed.map((item) => (item.kind === "normal" ? classifyLineKindHeuristic(item.text) : item.kind));
   lineStatus = lines.map(() => "todo");
+  if (lineGeometry.length !== lines.length) {
+    lineGeometry = [];
+  }
   lineBlockRefs = lines.map((_, index) => {
     if (!sequenceRects.length) {
       return null;
@@ -2287,6 +2350,9 @@ function renderLineMode() {
   if (lineStatus.length !== sourceLines.length) {
     lineStatus = sourceLines.map((_, index) => lineStatus[index] || "todo");
   }
+  if (lineGeometry.length && lineGeometry.length !== sourceLines.length) {
+    lineGeometry = sourceLines.map((_, index) => lineGeometry[index] || null);
+  }
 
   // Keep the editor's focus across the re-render: it is moved into the active line.
   const editorHadFocus = document.activeElement === lineEditArea;
@@ -2446,6 +2512,7 @@ function enterLineMode() {
     lineKinds = [...pendingLineModeInit.kinds];
     lineBlockRefs = [...pendingLineModeInit.blockRefs];
     lineStatus = sourceLines.map(() => "todo");
+    lineGeometry = [];
     currentLineIndex = 0;
     pendingLineModeInit = null;
   } else {
@@ -2506,6 +2573,9 @@ function insertLineAboveCurrent() {
   lineKinds.splice(insertIndex, 0, "normal");
   lineStatus.splice(insertIndex, 0, "todo");
   lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
+  if (lineGeometry.length) {
+    lineGeometry.splice(insertIndex, 0, null);
+  }
 
   currentLineIndex = insertIndex;
   renderLineMode();
@@ -2529,6 +2599,9 @@ function insertLineBelowCurrent() {
   lineKinds.splice(insertIndex, 0, "normal");
   lineStatus.splice(insertIndex, 0, "todo");
   lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
+  if (lineGeometry.length) {
+    lineGeometry.splice(insertIndex, 0, null);
+  }
 
   currentLineIndex = insertIndex;
   renderLineMode();
@@ -2550,6 +2623,9 @@ function deleteCurrentLine() {
   lineKinds.splice(currentLineIndex, 1);
   lineStatus.splice(currentLineIndex, 1);
   lineBlockRefs.splice(currentLineIndex, 1);
+  if (lineGeometry.length) {
+    lineGeometry.splice(currentLineIndex, 1);
+  }
 
   if (!sourceLines.length) {
     lineModeActive = false;
@@ -3585,6 +3661,17 @@ function getRectForAnnotation(annotation) {
   return null;
 }
 
+function getLineBox(lineIndex) {
+  if (lineIndex === null || lineIndex === undefined || lineIndex < 0) {
+    return null;
+  }
+  const box = lineGeometry[lineIndex]?.bbox;
+  if (!box || ![box.x, box.y, box.w, box.h].every(Number.isFinite) || box.w <= 0 || box.h <= 0) {
+    return null;
+  }
+  return box;
+}
+
 function updateReadingGuide() {
   if (!readingGuide) {
     return;
@@ -3606,16 +3693,27 @@ function updateReadingGuide() {
       y = overlay.top + ((local.localIndex + 0.5) / local.total) * overlay.height;
     }
   }
+  let bandLeft = overlay.left;
+  let bandWidth = overlay.width;
+  const lineBox = currentFocusAnnotation?.type === "sequence" ? getLineBox(currentFocusLineIndex) : null;
+  if (lineBox) {
+    // Imported lines carry their own coordinates: the band covers the printed line itself.
+    const lineOverlay = naturalToOverlayRect(lineBox);
+    y = lineOverlay.top + lineOverlay.height / 2;
+    bandHeight = lineOverlay.height;
+    bandLeft = lineOverlay.left;
+    bandWidth = lineOverlay.width;
+  }
   bandHeight = Math.max(12, bandHeight);
   readingGuide.style.top = `${y - bandHeight / 2}px`;
   readingGuide.style.height = `${bandHeight}px`;
-  readingGuide.style.left = `${overlay.left}px`;
-  readingGuide.style.width = `${overlay.width}px`;
-  const visibleLeft = Math.max(0, imageFrame.scrollLeft - overlay.left);
-  readingGuide.style.setProperty("--guide-x", `${Math.min(visibleLeft, Math.max(0, overlay.width - 120))}px`);
+  readingGuide.style.left = `${bandLeft}px`;
+  readingGuide.style.width = `${bandWidth}px`;
+  const visibleLeft = Math.max(0, imageFrame.scrollLeft - bandLeft);
+  readingGuide.style.setProperty("--guide-x", `${Math.min(visibleLeft, Math.max(0, bandWidth - 120))}px`);
   // The line number sits in the gutter left of the block so it never covers print;
   // it moves inside the band only when there is no gutter to use.
-  readingGuide.classList.toggle("tag-inside", overlay.left < 72 || visibleLeft > 0);
+  readingGuide.classList.toggle("tag-inside", bandLeft < 72 || visibleLeft > 0);
 
   if (readingGuideLabel) {
     if (currentFocusAnnotation?.type === "sequence") {
@@ -3825,7 +3923,9 @@ function focusRectInSource(rect, options = {}) {
       ? rect.x * zoomLevel - 80
       : rect.x * zoomLevel + scaledWidth / 2 - imageFrame.clientWidth / 2;
   let targetY;
-  if (
+  if (options.lineRect) {
+    targetY = (options.lineRect.y + options.lineRect.h / 2) * zoomLevel - imageFrame.clientHeight / 2;
+  } else if (
     typeof options.localLineIndex === "number" &&
     typeof options.localTotalLines === "number" &&
     options.localTotalLines > 0
@@ -3867,9 +3967,10 @@ function followTypingFocus(lineIndex, totalLinesOverride = null) {
       return;
     }
     const local = getLocalLineInfo(lineIndex, idx);
+    const lineBox = getLineBox(lineIndex);
     focusRectInSource(
       sequenceRects[idx],
-      local ? { localLineIndex: local.localIndex, localTotalLines: local.total } : {}
+      lineBox ? { lineRect: lineBox } : local ? { localLineIndex: local.localIndex, localTotalLines: local.total } : {}
     );
     setSelectedAnnotation({ type: "sequence", index: idx });
     setFocusAnnotation({ type: "sequence", index: idx });
@@ -4897,6 +4998,8 @@ runOcrBtn.addEventListener("click", async () => {
       setStatus("No text detected. Try Text Order Mode, lower threshold, or disable Auto OCR Prep.");
     } else {
       transcriptArea.value = extracted;
+      textSource = { kind: "ocr", engine: `Tesseract.js · ${language}`, createdAt: new Date().toISOString() };
+      renderTextSourceNote();
       ocrProgress.value = 1;
       setStatus("OCR complete. You can now edit manually.");
       enterLineMode();
@@ -5325,6 +5428,197 @@ importProjectInput.addEventListener("change", async () => {
   }
 });
 
+// ---------- Text from elsewhere: PAGE XML (e.g. a Transkribus export) ----------
+
+function renderTextSourceNote() {
+  if (!textSourceNote) {
+    return;
+  }
+  if (!textSource) {
+    textSourceNote.hidden = true;
+    return;
+  }
+  textSourceNote.hidden = false;
+  textSourceEngine.textContent = textSource.engine || t("source.unknownEngine");
+  textSourceFile.textContent = textSource.fileName ? `(${textSource.fileName})` : "";
+  textSourceNotes.innerHTML = "";
+  (Array.isArray(textSource.notes) ? textSource.notes : []).forEach((note) => {
+    const li = document.createElement("li");
+    const vars = note.vars || {};
+    const singular = `${note.key}.one`;
+    const hasSingular = Boolean((translations[currentUiLanguage] || {})[singular] || translations.en[singular]);
+    li.textContent = t(vars.count === 1 && hasSingular ? singular : note.key, vars);
+    textSourceNotes.appendChild(li);
+  });
+}
+
+// Compare image names without folder, extension, case or our "(page 1)" suffix.
+function imageNameStem(name) {
+  return String(name || "")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/\s*\(page \d+\)$/i, "")
+    .replace(/\.[^.]+$/, "")
+    .trim()
+    .toLowerCase();
+}
+
+function scaleBox(box, sx, sy) {
+  if (!box) {
+    return null;
+  }
+  const maxX = scanImage.naturalWidth;
+  const maxY = scanImage.naturalHeight;
+  const x = clamp(Math.round(box.x * sx), 0, maxX);
+  const y = clamp(Math.round(box.y * sy), 0, maxY);
+  const w = clamp(Math.round(box.w * sx), 0, maxX - x);
+  const h = clamp(Math.round(box.h * sy), 0, maxY - y);
+  return { x, y, w, h };
+}
+
+function applyPageXmlImport(parsed, fileName) {
+  const imageWidth = scanImage.naturalWidth;
+  const imageHeight = scanImage.naturalHeight;
+  const notes = [];
+  let sx = 1;
+  let sy = 1;
+  if (parsed.image.width && parsed.image.height) {
+    if (parsed.image.width !== imageWidth || parsed.image.height !== imageHeight) {
+      sx = imageWidth / parsed.image.width;
+      sy = imageHeight / parsed.image.height;
+      notes.push({
+        key: "pagexml.note.size",
+        vars: { pw: parsed.image.width, ph: parsed.image.height, iw: imageWidth, ih: imageHeight },
+      });
+      if (Math.abs(sx - sy) / Math.max(sx, sy) > 0.01) {
+        notes.push({ key: "pagexml.note.aspect" });
+      }
+    }
+  } else {
+    notes.push({ key: "pagexml.note.noSize" });
+  }
+  if (parsed.image.filename && currentImageName && imageNameStem(parsed.image.filename) !== imageNameStem(currentImageName)) {
+    notes.push({ key: "pagexml.note.filename", vars: { expected: parsed.image.filename, loaded: currentImageName } });
+  }
+  parsed.warnings.forEach((warning) => {
+    notes.push({ key: `pagexml.note.${warning.code}`, vars: { count: warning.count } });
+  });
+
+  const nextRects = [];
+  const lines = [];
+  const kinds = [];
+  const blockRefs = [];
+  const geometry = [];
+  parsed.regions.forEach((region) => {
+    if (!region.lines.length) {
+      return;
+    }
+    const regionBox = scaleBox(region.bbox, sx, sy);
+    let blockIndex = null;
+    if (regionBox && regionBox.w > 0 && regionBox.h > 0) {
+      nextRects.push(regionBox);
+      blockIndex = nextRects.length - 1;
+    }
+    region.lines.forEach((line) => {
+      // The text is used exactly as the PAGE file gives it: no trimming or normalising.
+      lines.push(line.text);
+      const isHeading = region.type === "heading" || line.structureType === "heading";
+      kinds.push(isHeading ? "heading" : "normal");
+      blockRefs.push(blockIndex);
+      geometry.push({
+        id: line.id,
+        regionId: region.id,
+        coords: line.coords ? line.coords.raw : null,
+        baseline: line.baseline ? line.baseline.raw : null,
+        bbox: scaleBox(line.bbox, sx, sy),
+      });
+    });
+  });
+
+  sequenceRects = nextRects;
+  sourceLines = lines;
+  editedLines = [...lines];
+  lineKinds = kinds;
+  lineBlockRefs = blockRefs;
+  lineStatus = lines.map(() => "todo");
+  lineGeometry = geometry;
+  textSource = {
+    kind: "page-xml",
+    engine: parsed.engine.label || "",
+    creator: parsed.engine.creator || "",
+    modelId: parsed.engine.modelId || null,
+    fileName,
+    imageFilename: parsed.image.filename || "",
+    pageWidth: parsed.image.width,
+    pageHeight: parsed.image.height,
+    scaleX: sx,
+    scaleY: sy,
+    pageXmlVersion: parsed.version,
+    readingOrder: parsed.readingOrderSource,
+    importedAt: new Date().toISOString(),
+    notes,
+  };
+
+  pendingLineModeInit = null;
+  selectedAnnotation = null;
+  currentLineIndex = 0;
+  lastApprovedIndex = -1;
+  setOcrReport(null);
+  buildTranscriptFromLines();
+  lineModeActive = true;
+  openLineMode();
+  renderAnnotations();
+  renderTextSourceNote();
+  renderLineMode();
+  setActiveStep(4);
+  setStatus(
+    t("pagexml.done", {
+      lines: lines.length,
+      blocks: nextRects.length,
+      engine: textSource.engine || t("source.unknownEngine"),
+    })
+  );
+  scheduleSave();
+  lineEditArea.focus();
+}
+
+async function importPageXmlFile(file) {
+  if (!scanImage.src || !scanImage.naturalWidth) {
+    setStatus(t("pagexml.needImage"));
+    return;
+  }
+  let parsed;
+  try {
+    parsed = window.PageXml.parse(await file.text());
+  } catch (error) {
+    const reason = error && error.code ? t(`pagexml.err.${error.code}`) : error.message;
+    setStatus(t("pagexml.failed", { reason }));
+    return;
+  }
+  if (!parsed.lineCount) {
+    setStatus(t("pagexml.noLines"));
+    return;
+  }
+  const hasWork = sourceLines.length > 0 || sequenceRects.length > 0;
+  if (hasWork && !window.confirm(t("confirm.importPageXml"))) {
+    return;
+  }
+  applyPageXmlImport(parsed, file.name);
+}
+
+if (importPageXmlBtn && pageXmlInput) {
+  importPageXmlBtn.addEventListener("click", () => {
+    pageXmlInput.click();
+  });
+  pageXmlInput.addEventListener("change", async () => {
+    const file = pageXmlInput.files?.[0];
+    pageXmlInput.value = "";
+    if (file) {
+      await importPageXmlFile(file);
+    }
+  });
+}
+
 downloadTxtBtn.addEventListener("click", exportTxt);
 downloadMdBtn.addEventListener("click", exportMd);
 downloadDocBtn.addEventListener("click", exportDoc);
@@ -5341,6 +5635,9 @@ clearBtn.addEventListener("click", () => {
   lineKinds = [];
   lineStatus = [];
   lineBlockRefs = [];
+  lineGeometry = [];
+  textSource = null;
+  renderTextSourceNote();
   currentLineIndex = 0;
   clipsContainer.innerHTML = "";
   clipCount = 0;
