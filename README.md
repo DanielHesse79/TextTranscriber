@@ -84,6 +84,10 @@ Any static server also works (`python -m http.server 8791`), but then only Tesse
 
 Parser test: with the server running, open `http://127.0.0.1:8791/tests/page-xml.test.html`. It reads the synthetic fixture in `tests/fixtures/` (hand-written text and coordinates, not a real export).
 
+Review test: open `http://127.0.0.1:8791/tests/review.test.html`. It runs the app in a frame as `index.html?storage=review-test`, so it reads and writes only its own `review-test:` keys and never your autosave or projects. It covers edits reaching the autosave, approvals across leaving line mode, spaces and ſ/ꝛ/combining marks kept exactly, new images, the autosave against the named project, PAGE XML and OCR readings, and loading older saves. The tab title reads `PASS (n)` or `FAIL (n)`.
+
+Saved state keeps one object per line (`lines`, see the line model comment in `app.js`): its id, block, type, geometry, each engine's reading (`recognition`) and the review (`review.text`, `review.status`). Saves from before this form (parallel arrays such as `editedLines`) are converted when loaded.
+
 ## Desktop app (Windows)
 
 The Electron app lives in `electron/` and is built from the repository root. It serves the page as `app://textgranskning/` and answers the same `/api/*` calls as `server.py` in Node (`electron/engines.js`), so no Python is needed. `electron/components.js` installs Ollama and pulls GLM-OCR on request.

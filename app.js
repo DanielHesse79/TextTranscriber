@@ -1,10 +1,20 @@
-const STORAGE_KEY = "newspaperTranscriberSessionV4";
-const PROJECTS_KEY = "newspaperTranscriberProjectsV1";
-const ACTIVE_PROJECT_KEY = "newspaperTranscriberActiveProjectV1";
-const UI_PROFILE_KEY = "newspaperTranscriberUiProfileV1";
+// The tests (tests/review.test.html) run the app in a frame as index.html?storage=<name>:
+// every stored key then gets that prefix, so a test run never touches real work.
+const STORAGE_NAMESPACE = (() => {
+  try {
+    const name = new URLSearchParams(window.location.search).get("storage");
+    return name && /^[\w-]{1,40}$/.test(name) ? `${name}:` : "";
+  } catch {
+    return "";
+  }
+})();
+const STORAGE_KEY = `${STORAGE_NAMESPACE}newspaperTranscriberSessionV4`;
+const PROJECTS_KEY = `${STORAGE_NAMESPACE}newspaperTranscriberProjectsV1`;
+const ACTIVE_PROJECT_KEY = `${STORAGE_NAMESPACE}newspaperTranscriberActiveProjectV1`;
+const UI_PROFILE_KEY = `${STORAGE_NAMESPACE}newspaperTranscriberUiProfileV1`;
 // The API key is stored on its own, never inside session/project state, so it
 // is not duplicated into every saved project or written into exported .json files.
-const API_KEY_STORAGE_KEY = "newspaperTranscriberApiKeyV1";
+const API_KEY_STORAGE_KEY = `${STORAGE_NAMESPACE}newspaperTranscriberApiKeyV1`;
 const DEFAULT_LINE_MODE = true;
 const OCR_QUALITY_FIRST = true;
 const OCR_SWEDISH_BIAS = true;
@@ -190,22 +200,17 @@ let sourceOriginalSrc = null;
 let sourceBaseAngle = 0;
 
 let lineModeActive = false;
-let sourceLines = [];
-let editedLines = [];
-let lineKinds = [];
-let lineBlockRefs = [];
-// Review state per line: "todo" (not reviewed), "ok" (approved), "rejected".
-let lineStatus = [];
-// Per-line geometry from an imported PAGE XML file (null where unknown):
-// { id, regionId, coords, baseline, bbox }. coords/baseline are the PAGE points
-// strings verbatim (PAGE image space); bbox is in the loaded image's pixels.
-let lineGeometry = [];
+// One object per printed line, in reading order (see createLine). The review
+// text, what each engine read and the line's place on the scan travel together,
+// so an insert, delete or merge can never put them out of step.
+let reviewLines = [];
 // Where the line text came from, e.g. { kind: "page-xml", engine: "Transkribus · ..." }.
 let textSource = null;
 let lastApprovedIndex = -1;
 let activeStep = 1;
 let currentLineIndex = 0;
 let currentFocusLineIndex = null;
+// Lines an OCR run produced, waiting for line mode (an array of line objects).
 let pendingLineModeInit = null;
 let simpleMode = true;
 let guidedStep = 1;
@@ -1764,12 +1769,10 @@ function getAppState() {
     transcript: transcriptArea.value,
     zoomLevel,
     lineModeActive,
-    sourceLines,
-    editedLines,
-    lineKinds,
-    lineBlockRefs,
-    lineStatus,
-    lineGeometry,
+    // One object per line (see createLine). Older saves kept parallel arrays
+    // (sourceLines, editedLines, ...); applyAppState still reads those.
+    lineStateVersion: LINE_STATE_VERSION,
+    lines: reviewLines,
     textSource,
     currentLineIndex,
     currentImageName,
@@ -1854,24 +1857,11 @@ function applyAppState(state) {
   ocrRegion = state.ocrRegion || null;
   sequenceRects = Array.isArray(state.sequenceRects) ? state.sequenceRects : [];
 
-  sourceLines = Array.isArray(state.sourceLines) ? state.sourceLines : [];
-  editedLines = Array.isArray(state.editedLines) ? state.editedLines : [];
-  lineKinds = Array.isArray(state.lineKinds) ? state.lineKinds : [];
-  lineBlockRefs = Array.isArray(state.lineBlockRefs) ? state.lineBlockRefs : [];
-  if (lineKinds.length !== editedLines.length) {
-    lineKinds = editedLines.map(() => "normal");
-  }
-  if (lineBlockRefs.length !== editedLines.length) {
-    lineBlockRefs = editedLines.map(() => null);
-  }
-  lineStatus = Array.isArray(state.lineStatus) ? state.lineStatus : [];
-  if (lineStatus.length !== editedLines.length) {
-    lineStatus = editedLines.map((_, index) => lineStatus[index] || "todo");
-  }
-  lineGeometry = Array.isArray(state.lineGeometry) && state.lineGeometry.length === editedLines.length ? state.lineGeometry : [];
   textSource = state.textSource && typeof state.textSource === "object" ? state.textSource : null;
+  reviewLines = readLinesFromState(state);
+  pendingLineModeInit = null;
   renderTextSourceNote();
-  currentLineIndex = Number(state.currentLineIndex) || 0;
+  currentLineIndex = clamp(Number(state.currentLineIndex) || 0, 0, Math.max(0, reviewLines.length - 1));
   currentImageName = state.currentImageName || "";
 
   sourceOriginalSrc = null;
@@ -1883,7 +1873,7 @@ function applyAppState(state) {
   }
 
   lineModeActive = false;
-  if (state.lineModeActive && sourceLines.length) {
+  if (state.lineModeActive && reviewLines.length) {
     lineModeActive = true;
     openLineMode();
     renderLineMode();
@@ -2078,11 +2068,8 @@ function createNewProject() {
     transcript: "",
     zoomLevel: 1,
     lineModeActive: false,
-    sourceLines: [],
-    editedLines: [],
-    lineKinds: [],
-    lineStatus: [],
-    lineGeometry: [],
+    lineStateVersion: LINE_STATE_VERSION,
+    lines: [],
     textSource: null,
     currentLineIndex: 0,
     currentImageName: "",
@@ -2213,63 +2200,287 @@ function getKindLabel(kind) {
   return t("kind.normal");
 }
 
+// ---------- Line model ----------
+// Each printed line is one object:
+// {
+//   id,          stable for the line's life (insert, delete, re-entering line
+//                mode, cleanup, saving and loading); NCName-safe, so it can be a
+//                PAGE XML TextLine id. A PAGE XML import keeps the file's own id.
+//   block,       index into sequenceRects (the reading-order blocks), or null
+//   regionId,    the PAGE XML TextRegion id the line came from, or null
+//   type,        "normal" | "heading" | "subheading"
+//   geometry,    { bbox, baseline, polygon, estimated } or null. bbox is in the
+//                loaded image's pixels; baseline and polygon are PAGE points
+//                strings kept verbatim (PAGE image space, see textSource.scaleX/Y);
+//                estimated marks a box shared out between placed neighbours.
+//   origin,      the recognition key the review started from (null for a line
+//                added by hand); its text is what corrections are measured against
+//   recognition, { <engine>: { text, confidence, ... } }: what each source read,
+//                never overwritten by the review. Keys: "tesseract", "glm-ocr",
+//                "page-xml", and "transcript" for text typed or pasted before line
+//                mode. For GLM-OCR, "tesseract" is the line that placed it, with
+//                matchScore from alignLinesToBoxes.
+//   review,      { text, status: "todo" | "ok" | "rejected", reviewedAt }
+// }
+// Review text is ground truth: it is kept exactly as typed (spaces, ſ, ꝛ and
+// combining marks included) and never normalised here.
+
+const LINE_STATE_VERSION = 2;
+const LINE_TYPES = ["normal", "heading", "subheading"];
+const LINE_STATUSES = ["todo", "ok", "rejected"];
+const LINE_ID_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+
+function newLineId(taken = null) {
+  let id = "";
+  do {
+    const bytes = new Uint8Array(6);
+    window.crypto.getRandomValues(bytes);
+    id = `l${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  } while ((taken && taken.has(id)) || reviewLines.some((line) => line.id === id));
+  return id;
+}
+
+// An id from elsewhere (a PAGE file, an older save) when it is usable and free.
+function claimLineId(wanted, taken) {
+  const id = typeof wanted === "string" && LINE_ID_PATTERN.test(wanted) && !taken.has(wanted) ? wanted : newLineId(taken);
+  taken.add(id);
+  return id;
+}
+
+function normalizeBbox(box) {
+  if (!box || typeof box !== "object") {
+    return null;
+  }
+  const values = [box.x, box.y, box.w, box.h].map(Number);
+  return values.every(Number.isFinite) ? { x: values[0], y: values[1], w: values[2], h: values[3] } : null;
+}
+
+function normalizeGeometry(geometry) {
+  if (!geometry || typeof geometry !== "object") {
+    return null;
+  }
+  const bbox = normalizeBbox(geometry.bbox);
+  const baseline = typeof geometry.baseline === "string" && geometry.baseline ? geometry.baseline : null;
+  const polygon = typeof geometry.polygon === "string" && geometry.polygon ? geometry.polygon : null;
+  if (!bbox && !baseline && !polygon) {
+    return null;
+  }
+  return { bbox, baseline, polygon, estimated: Boolean(geometry.estimated) };
+}
+
+function normalizeRecognition(recognition) {
+  const out = {};
+  if (!recognition || typeof recognition !== "object") {
+    return out;
+  }
+  Object.entries(recognition).forEach(([engine, reading]) => {
+    if (reading && typeof reading === "object" && typeof reading.text === "string") {
+      const confidence = Number(reading.confidence);
+      out[engine] = { ...reading, confidence: reading.confidence === null || !Number.isFinite(confidence) ? null : confidence };
+    }
+  });
+  return out;
+}
+
+function createLine({
+  id = null,
+  text = "",
+  type = "normal",
+  block = null,
+  regionId = null,
+  geometry = null,
+  recognition = {},
+  origin = null,
+  status = "todo",
+  reviewedAt = null,
+} = {}) {
+  const readings = normalizeRecognition(recognition);
+  const reviewStatus = LINE_STATUSES.includes(status) ? status : "todo";
+  return {
+    id: id || newLineId(),
+    block: Number.isInteger(block) && block >= 0 ? block : null,
+    regionId: typeof regionId === "string" && regionId ? regionId : null,
+    type: LINE_TYPES.includes(type) ? type : "normal",
+    geometry: normalizeGeometry(geometry),
+    origin: origin && readings[origin] ? origin : null,
+    recognition: readings,
+    review: {
+      text: String(text ?? ""),
+      status: reviewStatus,
+      reviewedAt: reviewStatus !== "todo" && typeof reviewedAt === "string" ? reviewedAt : null,
+    },
+  };
+}
+
+// A line read by one source: its reading is kept and the review starts from it.
+function createRecognizedLine(engine, reading, options = {}) {
+  return createLine({
+    ...options,
+    text: reading.text,
+    recognition: { [engine]: reading, ...(options.recognition || {}) },
+    origin: engine,
+  });
+}
+
+function setReviewStatus(line, status) {
+  if (!line) {
+    return;
+  }
+  line.review.status = LINE_STATUSES.includes(status) ? status : "todo";
+  line.review.reviewedAt = line.review.status === "todo" ? null : new Date().toISOString();
+}
+
+function getOriginalText(line) {
+  return line && line.origin && line.recognition[line.origin] ? line.recognition[line.origin].text : "";
+}
+
+function lineText(index) {
+  return reviewLines[index]?.review.text ?? "";
+}
+
+function lineType(index) {
+  return reviewLines[index]?.type || "normal";
+}
+
+function lineReviewStatus(index) {
+  return reviewLines[index]?.review.status || "todo";
+}
+
+function lineBlock(index) {
+  const block = reviewLines[index]?.block;
+  return block === undefined ? null : block;
+}
+
+function buildTranscriptText() {
+  return reviewLines.map((line) => buildLineOutput(line.review.text, line.type)).join("\n");
+}
+
+// Saved lines: the current form, or the parallel arrays older saves used.
+function readLinesFromState(state) {
+  if (Array.isArray(state.lines)) {
+    const taken = new Set();
+    return state.lines
+      .filter((line) => line && typeof line === "object")
+      .map((line) =>
+        createLine({
+          id: claimLineId(line.id, taken),
+          text: line.review?.text,
+          type: line.type,
+          block: line.block,
+          regionId: line.regionId,
+          geometry: line.geometry,
+          recognition: line.recognition,
+          origin: line.origin,
+          status: line.review?.status,
+          reviewedAt: line.review?.reviewedAt,
+        })
+      );
+  }
+  if (Array.isArray(state.editedLines)) {
+    return convertLegacyLineArrays(state);
+  }
+  return [];
+}
+
+// Older saves: sourceLines, editedLines, lineKinds, lineBlockRefs, lineStatus and
+// lineGeometry, one entry per line. The source line becomes the reading of the
+// engine the text came from; PAGE ids and coordinates are kept.
+function convertLegacyLineArrays(state) {
+  const edited = state.editedLines;
+  const source = Array.isArray(state.sourceLines) ? state.sourceLines : [];
+  const kinds = Array.isArray(state.lineKinds) && state.lineKinds.length === edited.length ? state.lineKinds : [];
+  const blocks = Array.isArray(state.lineBlockRefs) && state.lineBlockRefs.length === edited.length ? state.lineBlockRefs : [];
+  const statuses = Array.isArray(state.lineStatus) ? state.lineStatus : [];
+  const geometry = Array.isArray(state.lineGeometry) && state.lineGeometry.length === edited.length ? state.lineGeometry : [];
+  const sourceInfo = state.textSource && typeof state.textSource === "object" ? state.textSource : null;
+  const engine =
+    sourceInfo?.kind === "page-xml"
+      ? "page-xml"
+      : sourceInfo?.kind === "ocr"
+        ? /glm/i.test(sourceInfo.engine || "") ? "glm-ocr" : "tesseract"
+        : "transcript";
+  const taken = new Set();
+  return edited.map((text, index) => {
+    const oldGeometry = geometry[index] && typeof geometry[index] === "object" ? geometry[index] : null;
+    const rawSource = typeof source[index] === "string" ? source[index] : "";
+    // PAGE text is used as the file gave it; other sources may carry "## " heading marks.
+    const original = engine === "page-xml" ? rawSource : parseLineKind(rawSource).text;
+    return createLine({
+      id: claimLineId(oldGeometry?.id, taken),
+      text: typeof text === "string" ? text : "",
+      type: kinds[index],
+      block: blocks[index],
+      regionId: oldGeometry?.regionId,
+      geometry: oldGeometry
+        ? { bbox: oldGeometry.bbox, baseline: oldGeometry.baseline, polygon: oldGeometry.coords, estimated: oldGeometry.estimated }
+        : null,
+      recognition: original ? { [engine]: { text: original, confidence: null } } : {},
+      origin: original ? engine : null,
+      status: statuses[index],
+    });
+  });
+}
+
 function setLineStateFromTranscript(text) {
   const lines = splitLines(text);
-  const parsed = lines.map(parseLineKind);
-  sourceLines = lines;
-  editedLines = parsed.map((item) => item.text);
-  lineKinds = parsed.map((item) => (item.kind === "normal" ? classifyLineKindHeuristic(item.text) : item.kind));
-  lineStatus = lines.map(() => "todo");
-  if (lineGeometry.length !== lines.length) {
-    lineGeometry = [];
-  }
-  lineBlockRefs = lines.map((_, index) => {
-    if (!sequenceRects.length) {
-      return null;
+  const taken = new Set();
+  reviewLines = lines.map((raw, index) => {
+    const parsed = parseLineKind(raw);
+    let block = null;
+    if (sequenceRects.length) {
+      const ratio = index / Math.max(1, lines.length - 1);
+      block = clamp(Math.round(ratio * (sequenceRects.length - 1)), 0, sequenceRects.length - 1);
     }
-    const ratio = index / Math.max(1, lines.length - 1);
-    return clamp(Math.round(ratio * (sequenceRects.length - 1)), 0, sequenceRects.length - 1);
+    return createRecognizedLine(
+      "transcript",
+      { text: parsed.text, confidence: null },
+      {
+        id: claimLineId(null, taken),
+        type: parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind,
+        block,
+      }
+    );
   });
 }
 
 // Back into line mode after editing the plain transcript: the review is kept.
-// Lines matched unchanged (longest common subsequence) keep their exact text,
-// approval, OCR text, block and position. A line edited in place keeps its OCR
-// text, block and position but has to be reviewed again. New lines start
-// unreviewed with no position; removed lines are dropped.
+// Lines matched unchanged (longest common subsequence) are kept as they are:
+// exact text, approval, readings, block and position. A line edited in place
+// keeps its id, readings, block and position but has to be reviewed again. New
+// lines start unreviewed with no position; removed lines are dropped.
 function mergeTranscriptIntoLineState(text) {
   const newLines = splitLines(text);
-  const oldOut = editedLines.map((line, index) => buildLineOutput(line, lineKinds[index] || "normal").trimEnd());
+  const old = reviewLines;
+  const oldOut = old.map((line) => buildLineOutput(line.review.text, line.type).trimEnd());
   const n = oldOut.length;
   const m = newLines.length;
-  const hadGeometry = lineGeometry.length === n;
-  const next = { source: [], edited: [], kinds: [], blocks: [], status: [], geometry: [] };
-  const lastBlock = () => (next.blocks.length ? next.blocks[next.blocks.length - 1] : null);
+  const next = [];
+  const taken = new Set(old.map((line) => line.id));
+  const lastBlock = () => (next.length ? next[next.length - 1].block : null);
   const pushOld = (i) => {
-    next.source.push(sourceLines[i]);
-    next.edited.push(editedLines[i]);
-    next.kinds.push(lineKinds[i] || "normal");
-    next.blocks.push(lineBlockRefs[i] ?? null);
-    next.status.push(lineStatus[i] || "todo");
-    next.geometry.push(hadGeometry ? lineGeometry[i] || null : null);
+    next.push(old[i]);
   };
   const pushChanged = (i, j) => {
     const parsed = parseLineKind(newLines[j]);
-    next.source.push(sourceLines[i]);
-    next.edited.push(parsed.text);
-    next.kinds.push(parsed.kind);
-    next.blocks.push(lineBlockRefs[i] ?? null);
-    next.status.push("todo");
-    next.geometry.push(hadGeometry ? lineGeometry[i] || null : null);
+    const line = old[i];
+    line.review.text = parsed.text;
+    line.type = parsed.kind;
+    setReviewStatus(line, "todo");
+    next.push(line);
   };
   const pushNew = (j, blockHint) => {
     const parsed = parseLineKind(newLines[j]);
-    next.source.push(newLines[j]);
-    next.edited.push(parsed.text);
-    next.kinds.push(parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind);
-    next.blocks.push(blockHint);
-    next.status.push("todo");
-    next.geometry.push(null);
+    next.push(
+      createRecognizedLine(
+        "transcript",
+        { text: parsed.text, confidence: null },
+        {
+          id: claimLineId(null, taken),
+          type: parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind,
+          block: blockHint,
+        }
+      )
+    );
   };
 
   if (n * m > 4000000) {
@@ -2291,7 +2502,7 @@ function mergeTranscriptIntoLineState(text) {
     const flush = (nextOld) => {
       const paired = Math.min(removed.length, added.length);
       for (let k = 0; k < paired; k += 1) pushChanged(removed[k], added[k]);
-      const hint = lastBlock() ?? (nextOld < n ? lineBlockRefs[nextOld] ?? null : null);
+      const hint = lastBlock() ?? (nextOld < n ? old[nextOld].block : null);
       for (let k = paired; k < added.length; k += 1) pushNew(added[k], hint);
       removed = [];
       added = [];
@@ -2315,17 +2526,12 @@ function mergeTranscriptIntoLineState(text) {
     flush(n);
   }
 
-  sourceLines = next.source;
-  editedLines = next.edited;
-  lineKinds = next.kinds;
-  lineBlockRefs = next.blocks;
-  lineStatus = next.status;
-  lineGeometry = next.geometry.some(Boolean) ? next.geometry : [];
+  reviewLines = next;
 }
 
 function getMappedBlockIndex(lineIndex, totalLines) {
-  const explicit = lineBlockRefs[lineIndex];
-  if (explicit !== null && explicit !== undefined && explicit >= 0 && explicit < sequenceRects.length) {
+  const explicit = lineBlock(lineIndex);
+  if (explicit !== null && explicit >= 0 && explicit < sequenceRects.length) {
     return explicit;
   }
   if (!sequenceRects.length) {
@@ -2340,11 +2546,11 @@ function getLineRangeForBlock(blockIndex, totalBlocks, totalLines) {
   if (totalBlocks <= 0 || totalLines <= 0) {
     return null;
   }
-  if (lineBlockRefs.length === totalLines && lineBlockRefs.some((value) => value !== null && value !== undefined)) {
+  if (reviewLines.length === totalLines && reviewLines.some((line) => line.block !== null)) {
     let start = null;
     let end = null;
-    for (let i = 0; i < lineBlockRefs.length; i += 1) {
-      if (lineBlockRefs[i] === blockIndex) {
+    for (let i = 0; i < reviewLines.length; i += 1) {
+      if (reviewLines[i].block === blockIndex) {
         if (start === null) {
           start = i + 1;
         }
@@ -2362,12 +2568,9 @@ function getLineRangeForBlock(blockIndex, totalBlocks, totalLines) {
 }
 
 function getBlockLineStats(blockIndex) {
-  if (!Array.isArray(lineBlockRefs) || !lineBlockRefs.length) {
-    return null;
-  }
   const indices = [];
-  for (let i = 0; i < lineBlockRefs.length; i += 1) {
-    if (lineBlockRefs[i] === blockIndex) {
+  for (let i = 0; i < reviewLines.length; i += 1) {
+    if (reviewLines[i].block === blockIndex) {
       indices.push(i);
     }
   }
@@ -2382,13 +2585,10 @@ function getBlockLineStats(blockIndex) {
 }
 
 function getLocalLineInfo(globalLineIndex, blockIndex) {
-  if (!Array.isArray(lineBlockRefs) || !lineBlockRefs.length) {
-    return null;
-  }
   let local = 0;
   let total = 0;
-  for (let i = 0; i < lineBlockRefs.length; i += 1) {
-    if (lineBlockRefs[i] === blockIndex) {
+  for (let i = 0; i < reviewLines.length; i += 1) {
+    if (reviewLines[i].block === blockIndex) {
       if (i === globalLineIndex) {
         local = total;
       }
@@ -2402,18 +2602,19 @@ function getLocalLineInfo(globalLineIndex, blockIndex) {
 }
 
 function isLineEdited(index) {
-  const source = (sourceLines[index] || "").replace(/\s+/g, " ").trim();
-  const edited = (editedLines[index] || "").replace(/\s+/g, " ").trim();
+  const line = reviewLines[index];
+  const source = getOriginalText(line).replace(/\s+/g, " ").trim();
+  const edited = (line?.review.text || "").replace(/\s+/g, " ").trim();
   return source !== edited;
 }
 
 function getBlockEditedCount(blockIndex) {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     return 0;
   }
   let count = 0;
-  for (let i = 0; i < sourceLines.length; i += 1) {
-    if (lineBlockRefs[i] === blockIndex && isLineEdited(i)) {
+  for (let i = 0; i < reviewLines.length; i += 1) {
+    if (reviewLines[i].block === blockIndex && isLineEdited(i)) {
       count += 1;
     }
   }
@@ -2423,8 +2624,9 @@ function getBlockEditedCount(blockIndex) {
 // The changed stretch between the OCR line and the corrected line, widened to
 // whole words so the proof mark reads "ickc → icke" rather than "c → e".
 function getLineCorrection(index) {
-  const before = parseLineKind(sourceLines[index] || "").text.replace(/\s+/g, " ").trim();
-  const after = (editedLines[index] || "").replace(/\s+/g, " ").trim();
+  const line = reviewLines[index];
+  const before = getOriginalText(line).replace(/\s+/g, " ").trim();
+  const after = (line?.review.text || "").replace(/\s+/g, " ").trim();
   if (before === after) {
     return null;
   }
@@ -2456,7 +2658,7 @@ function getLineCorrection(index) {
 
 function renderLineTextWithCorrection(container, index) {
   const correction = getLineCorrection(index);
-  const fullText = editedLines[index] ?? sourceLines[index] ?? "";
+  const fullText = lineText(index);
   if (!correction || !correction.inserted) {
     container.textContent = fullText;
     return;
@@ -2472,8 +2674,8 @@ function truncateMark(text, max = 16) {
 }
 
 function renderLineMargin(container, index) {
-  const status = lineStatus[index] || "todo";
-  const kind = lineKinds[index] || "normal";
+  const status = lineReviewStatus(index);
+  const kind = lineType(index);
   const correction = getLineCorrection(index);
 
   if (correction) {
@@ -2512,8 +2714,8 @@ function renderLineMargin(container, index) {
 }
 
 function updateReviewProgress() {
-  const total = sourceLines.length;
-  const done = lineStatus.filter((status) => status === "ok").length;
+  const total = reviewLines.length;
+  const done = reviewLines.filter((line) => line.review.status === "ok").length;
   if (reviewProgressText) {
     reviewProgressText.textContent = t("label.reviewProgress", { done, total });
   }
@@ -2524,21 +2726,21 @@ function updateReviewProgress() {
 }
 
 function setCurrentLineStatus(status) {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     return;
   }
   saveCurrentLineEdit();
-  lineStatus[currentLineIndex] = status;
+  setReviewStatus(reviewLines[currentLineIndex], status);
   buildTranscriptFromLines();
 }
 
 function approveCurrentLine() {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     return;
   }
   setCurrentLineStatus("ok");
   lastApprovedIndex = currentLineIndex;
-  const isLast = currentLineIndex >= sourceLines.length - 1;
+  const isLast = currentLineIndex >= reviewLines.length - 1;
   if (!isLast) {
     currentLineIndex += 1;
   }
@@ -2546,15 +2748,15 @@ function approveCurrentLine() {
   lastApprovedIndex = -1;
   renderAnnotations();
   scheduleSave();
-  const allDone = lineStatus.every((status) => status === "ok");
+  const allDone = reviewLines.every((line) => line.review.status === "ok");
   setStatus(allDone ? "All lines approved." : "Line approved.");
 }
 
 function toggleRejectCurrentLine() {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     return;
   }
-  const next = (lineStatus[currentLineIndex] || "todo") === "rejected" ? "todo" : "rejected";
+  const next = lineReviewStatus(currentLineIndex) === "rejected" ? "todo" : "rejected";
   setCurrentLineStatus(next);
   renderLineMode();
   scheduleSave();
@@ -2562,27 +2764,12 @@ function toggleRejectCurrentLine() {
 }
 
 function renderLineMode() {
-  if (lineKinds.length !== sourceLines.length) {
-    lineKinds = sourceLines.map((_, index) => lineKinds[index] || "normal");
-  }
-  if (lineBlockRefs.length !== sourceLines.length) {
-    lineBlockRefs = sourceLines.map((_, index) =>
-      lineBlockRefs[index] !== undefined ? lineBlockRefs[index] : null
-    );
-  }
-  if (lineStatus.length !== sourceLines.length) {
-    lineStatus = sourceLines.map((_, index) => lineStatus[index] || "todo");
-  }
-  if (lineGeometry.length && lineGeometry.length !== sourceLines.length) {
-    lineGeometry = sourceLines.map((_, index) => lineGeometry[index] || null);
-  }
-
   // Keep the editor's focus across the re-render: it is moved into the active line.
   const editorHadFocus = document.activeElement === lineEditArea;
   lineEditorEl.remove();
   sourceLinesList.innerHTML = "";
 
-  if (!sourceLines.length) {
+  if (!reviewLines.length) {
     const empty = document.createElement("li");
     empty.className = "block-empty galley-empty";
     empty.textContent = t("galley.empty");
@@ -2590,11 +2777,12 @@ function renderLineMode() {
   }
 
   let activeLi = null;
-  sourceLines.forEach((line, index) => {
+  reviewLines.forEach((line, index) => {
     const li = document.createElement("li");
-    const kind = lineKinds[index] || "normal";
-    const status = lineStatus[index] || "todo";
+    const kind = line.type;
+    const status = line.review.status;
     li.className = `galley-line status-${status}`;
+    li.dataset.lineId = line.id;
     if (kind !== "normal") {
       li.classList.add(kind);
     }
@@ -2631,7 +2819,7 @@ function renderLineMode() {
     sourceLinesList.appendChild(li);
   });
 
-  if (!sourceLines.length) {
+  if (!reviewLines.length) {
     lineModePanel.appendChild(lineEditorEl);
   }
 
@@ -2643,12 +2831,12 @@ function renderLineMode() {
   }
 
   lineModeCount.textContent = t("label.lineOf", {
-    n: Math.min(currentLineIndex + 1, sourceLines.length),
-    total: sourceLines.length,
+    n: Math.min(currentLineIndex + 1, reviewLines.length),
+    total: reviewLines.length,
   });
-  lineEditArea.value = editedLines[currentLineIndex] || "";
-  const currentKind = lineKinds[currentLineIndex] || "normal";
-  const currentStatus = lineStatus[currentLineIndex] || "todo";
+  lineEditArea.value = lineText(currentLineIndex);
+  const currentKind = lineType(currentLineIndex);
+  const currentStatus = lineReviewStatus(currentLineIndex);
   currentFocusLineIndex = currentLineIndex;
   if (lineStatusIndicator) {
     lineStatusIndicator.textContent = t(`status.${currentStatus}`);
@@ -2670,9 +2858,9 @@ function renderLineMode() {
   }
 
   prevLineBtn.disabled = currentLineIndex <= 0;
-  nextLineBtn.disabled = currentLineIndex >= sourceLines.length - 1;
+  nextLineBtn.disabled = currentLineIndex >= reviewLines.length - 1;
 
-  const mapped = getMappedBlockIndex(currentLineIndex, sourceLines.length);
+  const mapped = getMappedBlockIndex(currentLineIndex, reviewLines.length);
   if (lineBlockMap) {
     if (mapped === null) {
       lineBlockMap.textContent = t("label.blockMapEmpty");
@@ -2690,29 +2878,30 @@ function renderLineMode() {
   }
 
   if (autoFollowToggle.checked) {
-    followTypingFocus(currentLineIndex, sourceLines.length);
+    followTypingFocus(currentLineIndex, reviewLines.length);
   }
 }
 
 // Ground truth is kept exactly as typed: spaces are never collapsed or trimmed.
 // Only a pasted line break becomes a space, since one entry is one printed line.
 function saveCurrentLineEdit() {
-  if (!sourceLines.length) {
+  const line = reviewLines[currentLineIndex];
+  if (!line) {
     return;
   }
-  editedLines[currentLineIndex] = lineEditArea.value.replace(/\r?\n+/g, " ");
+  line.review.text = lineEditArea.value.replace(/\r?\n+/g, " ");
 }
 
 // Line mode is the source of truth while it is open; the transcript is derived.
 function syncLineEdits() {
-  if (lineModeActive && sourceLines.length) {
+  if (lineModeActive && reviewLines.length) {
     saveCurrentLineEdit();
-    transcriptArea.value = editedLines.map((line, index) => buildLineOutput(line, lineKinds[index] || "normal")).join("\n");
+    transcriptArea.value = buildTranscriptText();
   }
 }
 
 function buildTranscriptFromLines() {
-  transcriptArea.value = editedLines.map((line, index) => buildLineOutput(line, lineKinds[index] || "normal")).join("\n");
+  transcriptArea.value = buildTranscriptText();
   scheduleSave();
 }
 
@@ -2737,17 +2926,11 @@ function closeLineMode() {
 }
 
 function enterLineMode() {
-  const usingPending = pendingLineModeInit && Array.isArray(pendingLineModeInit.lines) && pendingLineModeInit.lines.length > 0;
+  const usingPending = Array.isArray(pendingLineModeInit) && pendingLineModeInit.length > 0;
   if (usingPending) {
     lineModeActive = true;
-    sourceLines = [...pendingLineModeInit.lines];
-    editedLines = [...pendingLineModeInit.edited];
-    lineKinds = [...pendingLineModeInit.kinds];
-    lineBlockRefs = [...pendingLineModeInit.blockRefs];
-    lineStatus = sourceLines.map(() => "todo");
-    lineGeometry = Array.isArray(pendingLineModeInit.geometry) && pendingLineModeInit.geometry.length === sourceLines.length
-      ? [...pendingLineModeInit.geometry]
-      : [];
+    // The OCR run's lines, ids and readings as they were made.
+    reviewLines = pendingLineModeInit;
     currentLineIndex = 0;
     pendingLineModeInit = null;
   } else {
@@ -2756,9 +2939,9 @@ function enterLineMode() {
       return;
     }
     lineModeActive = true;
-    if (editedLines.length) {
+    if (reviewLines.length) {
       mergeTranscriptIntoLineState(transcriptArea.value);
-      currentLineIndex = clamp(currentLineIndex, 0, Math.max(0, editedLines.length - 1));
+      currentLineIndex = clamp(currentLineIndex, 0, Math.max(0, reviewLines.length - 1));
     } else {
       setLineStateFromTranscript(transcriptArea.value);
       currentLineIndex = 0;
@@ -2781,7 +2964,7 @@ function exitLineMode() {
 
 function goToNextLine() {
   saveCurrentLineEdit();
-  if (currentLineIndex < sourceLines.length - 1) {
+  if (currentLineIndex < reviewLines.length - 1) {
     currentLineIndex += 1;
   }
   renderLineMode();
@@ -2797,60 +2980,37 @@ function goToPrevLine() {
   scheduleSave();
 }
 
+// A line added by hand: no reading, no position, in the current line's block.
+function insertLineAt(insertIndex) {
+  const mapped = getMappedBlockIndex(currentLineIndex, reviewLines.length);
+  reviewLines.splice(insertIndex, 0, createLine({ block: mapped }));
+  currentLineIndex = insertIndex;
+  renderLineMode();
+  buildTranscriptFromLines();
+}
+
 function insertLineAboveCurrent() {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     setStatus("Line mode must be active to insert a line.");
     return;
   }
-
   saveCurrentLineEdit();
-
-  const insertIndex = currentLineIndex;
-  const mapped = getMappedBlockIndex(currentLineIndex, sourceLines.length);
-
-  sourceLines.splice(insertIndex, 0, "");
-  editedLines.splice(insertIndex, 0, "");
-  lineKinds.splice(insertIndex, 0, "normal");
-  lineStatus.splice(insertIndex, 0, "todo");
-  lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
-  if (lineGeometry.length) {
-    lineGeometry.splice(insertIndex, 0, null);
-  }
-
-  currentLineIndex = insertIndex;
-  renderLineMode();
-  scheduleSave();
+  insertLineAt(currentLineIndex);
   setStatus("Inserted a new line above.");
 }
 
 function insertLineBelowCurrent() {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     setStatus("Line mode must be active to insert a line.");
     return;
   }
-
   saveCurrentLineEdit();
-
-  const insertIndex = currentLineIndex + 1;
-  const mapped = getMappedBlockIndex(currentLineIndex, sourceLines.length);
-
-  sourceLines.splice(insertIndex, 0, "");
-  editedLines.splice(insertIndex, 0, "");
-  lineKinds.splice(insertIndex, 0, "normal");
-  lineStatus.splice(insertIndex, 0, "todo");
-  lineBlockRefs.splice(insertIndex, 0, mapped === null ? null : mapped);
-  if (lineGeometry.length) {
-    lineGeometry.splice(insertIndex, 0, null);
-  }
-
-  currentLineIndex = insertIndex;
-  renderLineMode();
-  scheduleSave();
+  insertLineAt(currentLineIndex + 1);
   setStatus("Inserted a new line below.");
 }
 
 function deleteCurrentLine() {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     setStatus("Line mode must be active to delete a line.");
     return;
   }
@@ -2858,16 +3018,9 @@ function deleteCurrentLine() {
     return;
   }
 
-  sourceLines.splice(currentLineIndex, 1);
-  editedLines.splice(currentLineIndex, 1);
-  lineKinds.splice(currentLineIndex, 1);
-  lineStatus.splice(currentLineIndex, 1);
-  lineBlockRefs.splice(currentLineIndex, 1);
-  if (lineGeometry.length) {
-    lineGeometry.splice(currentLineIndex, 1);
-  }
+  reviewLines.splice(currentLineIndex, 1);
 
-  if (!sourceLines.length) {
+  if (!reviewLines.length) {
     lineModeActive = false;
     closeLineMode();
     transcriptArea.value = "";
@@ -2876,7 +3029,7 @@ function deleteCurrentLine() {
     return;
   }
 
-  currentLineIndex = Math.max(0, Math.min(currentLineIndex, sourceLines.length - 1));
+  currentLineIndex = Math.max(0, Math.min(currentLineIndex, reviewLines.length - 1));
   renderLineMode();
   buildTranscriptFromLines();
   scheduleSave();
@@ -3756,7 +3909,11 @@ function transformRectsForRotation(deltaDegrees, oldW, oldH, newW, newH) {
   excludeRects = excludeRects.map(move);
   sequenceRects = sequenceRects.map(move);
   ocrRegion = ocrRegion ? move(ocrRegion) : null;
-  lineGeometry = lineGeometry.map((geometry) => (geometry && geometry.bbox ? { ...geometry, bbox: move(geometry.bbox) } : geometry));
+  reviewLines.forEach((line) => {
+    if (line.geometry && line.geometry.bbox) {
+      line.geometry = { ...line.geometry, bbox: move(line.geometry.bbox) };
+    }
+  });
 }
 
 function updateDeskewControls() {
@@ -3838,10 +3995,10 @@ function pickDeskewProbeRect() {
   return ocrRegion || null;
 }
 
-// Tesseract's own line boxes for the text lines it produced, in image
-// coordinates. Matched by text, so a line Tesseract split or merged differently
-// in its text output gets no box rather than a neighbour's.
-function tesseractLineGeometry(textLines, pack) {
+// Tesseract's own line boxes (and line confidence) for the text lines it
+// produced, in image coordinates. Matched by text, so a line Tesseract split or
+// merged differently in its text output gets no box rather than a neighbour's.
+function tesseractLineMatches(textLines, pack) {
   const boxes = (pack?.result?.data?.lines || []).filter((line) => line?.bbox && String(line.text || "").trim());
   const map = pack?.geometryMap;
   if (!map || !boxes.length || !textLines.length) {
@@ -3849,21 +4006,41 @@ function tesseractLineGeometry(textLines, pack) {
   }
   const matched = alignLinesToBoxes(
     textLines.map((line) => parseLineKind(line).text),
-    boxes.map((line) => ({ text: String(line.text).trim(), bbox: line.bbox }))
+    boxes.map((line) => ({ text: String(line.text).trim(), bbox: line.bbox, confidence: line.confidence }))
   );
-  return matched.map((box) =>
-    box
+  return matched.map((match) =>
+    match
       ? {
-          estimated: false,
-          bbox: {
-            x: Math.round(map.x + box.x0 / map.sx),
-            y: Math.round(map.y + box.y0 / map.sy),
-            w: Math.max(1, Math.round((box.x1 - box.x0) / map.sx)),
-            h: Math.max(1, Math.round((box.y1 - box.y0) / map.sy)),
+          confidence: Number.isFinite(Number(match.line.confidence)) ? Number(match.line.confidence) : null,
+          geometry: {
+            estimated: false,
+            bbox: {
+              x: Math.round(map.x + match.bbox.x0 / map.sx),
+              y: Math.round(map.y + match.bbox.y0 / map.sy),
+              w: Math.max(1, Math.round((match.bbox.x1 - match.bbox.x0) / map.sx)),
+              h: Math.max(1, Math.round((match.bbox.y1 - match.bbox.y0) / map.sy)),
+            },
           },
         }
       : null
   );
+}
+
+// Lines of one Tesseract result (a block, or the page) as line objects.
+function linesFromTesseract(textLines, pack, block) {
+  const matches = tesseractLineMatches(textLines, pack);
+  return textLines.map((raw, k) => {
+    const parsed = parseLineKind(raw);
+    return createRecognizedLine(
+      "tesseract",
+      { text: parsed.text, confidence: matches[k] ? matches[k].confidence : null },
+      {
+        type: parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind,
+        block,
+        geometry: matches[k] ? matches[k].geometry : null,
+      }
+    );
+  });
 }
 
 async function recognizeWithFallback(worker, regionRect = null, basePsm = 4, languageHint = "eng+swe") {
@@ -4004,7 +4181,7 @@ const componentsProgressBar = document.getElementById("componentsProgressBar");
 const componentsNote = document.getElementById("componentsNote");
 const componentsCancelBtn = document.getElementById("componentsCancelBtn");
 const componentsCloseBtn = document.getElementById("componentsCloseBtn");
-const COMPONENTS_OFFERED_KEY = "textgranskning.componentsOffered";
+const COMPONENTS_OFFERED_KEY = `${STORAGE_NAMESPACE}textgranskning.componentsOffered`;
 let componentsState = null;
 let componentsBusy = false;
 
@@ -4238,6 +4415,7 @@ function lineSimilarity(a, b) {
 // Match GLM-OCR's lines to Tesseract's line boxes in reading order (dynamic
 // programming, as in Palmemordet's wpu-merge): similar lines become anchors,
 // lines in between keep their order; an unmatched GLM line gets no box.
+// Returns, per GLM line, { bbox, line (the Tesseract line), score } or null.
 function alignLinesToBoxes(glmLines, tessLines) {
   const n = glmLines.length;
   const m = tessLines.length;
@@ -4265,12 +4443,15 @@ function alignLinesToBoxes(glmLines, tessLines) {
       }
     }
   }
-  const boxes = new Array(n).fill(null);
+  const matches = new Array(n).fill(null);
   let i = n;
   let j = m;
   while (i > 0 && j > 0) {
     if (move[i][j] === 0) {
-      if (lineSimilarity(a[i - 1], b[j - 1]) >= 0.25) boxes[i - 1] = tessLines[j - 1].bbox;
+      const sim = lineSimilarity(a[i - 1], b[j - 1]);
+      if (sim >= 0.25) {
+        matches[i - 1] = { bbox: tessLines[j - 1].bbox, line: tessLines[j - 1], score: Math.round(sim * 1000) / 1000 };
+      }
       i -= 1;
       j -= 1;
     } else if (move[i][j] === 1) {
@@ -4279,7 +4460,7 @@ function alignLinesToBoxes(glmLines, tessLines) {
       j -= 1;
     }
   }
-  return boxes;
+  return matches;
 }
 
 // Lines GLM-OCR read but Tesseract did not match lie between two placed lines
@@ -4321,7 +4502,7 @@ async function extractWithGlm(lang) {
   const positionLang = String(lang || "").split("+").filter((code) => localTesseractHas(code)).join("+");
   // A whole page needs Tesseract's own column finding (psm 3); a marked block is one column (psm 6).
   const psm = sequenceRects.length ? 6 : 3;
-  const pending = { lines: [], edited: [], kinds: [], blockRefs: [], geometry: [] };
+  const pending = [];
   const parts = [];
   const blockReports = [];
   let placed = 0;
@@ -4332,36 +4513,58 @@ async function extractWithGlm(lang) {
     const image = canvas.toDataURL("image/png");
     const glm = await postJson("api/glm", { image });
     const lines = cleanGlmLines(glm.text);
+    const parsedLines = lines.map((line) => parseLineKind(line));
+    let matches = [];
     let boxes = [];
     let tessConfidence = 0;
     if (positionLang && lines.length) {
       setStatus(`Placing lines with Tesseract ${r + 1}/${regions.length}...`);
       const tess = await postJson("api/tesseract", { image, lang: positionLang, psm });
       tessConfidence = tess.confidence || 0;
-      boxes = fillBoxGaps(alignLinesToBoxes(lines, tess.lines || []));
+      matches = alignLinesToBoxes(
+        parsedLines.map((parsed) => parsed.text),
+        tess.lines || []
+      );
+      boxes = fillBoxGaps(matches.map((match) => (match ? match.bbox : null)));
     }
     const offsetX = rect ? rect.x : 0;
     const offsetY = rect ? rect.y : 0;
-    lines.forEach((line, k) => {
-      const parsed = parseLineKind(line);
-      pending.lines.push(parsed.text);
-      pending.edited.push(parsed.text);
-      pending.kinds.push(parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind);
-      pending.blockRefs.push(block);
+    parsedLines.forEach((parsed, k) => {
       const box = boxes[k];
       if (box) placed += 1;
-      pending.geometry.push(
-        box
-          ? {
-              estimated: Boolean(box.estimated),
-              bbox: {
-                x: Math.round(offsetX + box.x0 / scale),
-                y: Math.round(offsetY + box.y0 / scale),
-                w: Math.max(1, Math.round((box.x1 - box.x0) / scale)),
-                h: Math.max(1, Math.round((box.y1 - box.y0) / scale)),
-              },
-            }
-          : null
+      // GLM-OCR's text is the reading the review starts from; the Tesseract line
+      // that placed it is kept next to it with the match score.
+      const match = matches[k];
+      const recognition = match
+        ? {
+            tesseract: {
+              text: String(match.line.text || ""),
+              confidence: Number.isFinite(Number(match.line.confidence)) ? Number(match.line.confidence) : null,
+              matchScore: match.score,
+            },
+          }
+        : {};
+      pending.push(
+        createRecognizedLine(
+          "glm-ocr",
+          { text: parsed.text, confidence: null },
+          {
+            recognition,
+            type: parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind,
+            block,
+            geometry: box
+              ? {
+                  estimated: Boolean(box.estimated),
+                  bbox: {
+                    x: Math.round(offsetX + box.x0 / scale),
+                    y: Math.round(offsetY + box.y0 / scale),
+                    w: Math.max(1, Math.round((box.x1 - box.x0) / scale)),
+                    h: Math.max(1, Math.round((box.y1 - box.y0) / scale)),
+                  },
+                }
+              : null,
+          }
+        )
       );
     });
     const blockText = lines.map((line) => parseLineKind(line).text).join("\n");
@@ -4378,7 +4581,7 @@ async function extractWithGlm(lang) {
   }
   return {
     extractedText: parts.filter(Boolean).join("\n\n"),
-    localPending: pending.lines.length ? pending : null,
+    localPending: pending.length ? pending : null,
     blockReports,
     placed,
     positioned: Boolean(positionLang),
@@ -4572,7 +4775,7 @@ function getLineBox(lineIndex) {
   if (lineIndex === null || lineIndex === undefined || lineIndex < 0) {
     return null;
   }
-  const box = lineGeometry[lineIndex]?.bbox;
+  const box = reviewLines[lineIndex]?.geometry?.bbox;
   if (!box || ![box.x, box.y, box.w, box.h].every(Number.isFinite) || box.w <= 0 || box.h <= 0) {
     return null;
   }
@@ -4750,6 +4953,11 @@ function removeAnnotation(annotation, statusMessage) {
     if (sequenceRects[annotation.index]) {
       sequenceRects.splice(annotation.index, 1);
       shiftSelectedAfterRemove("sequence", annotation.index);
+      // Lines keep pointing at the same block on the page; lines of the removed block have none.
+      reviewLines.forEach((line) => {
+        if (line.block === annotation.index) line.block = null;
+        else if (line.block !== null && line.block > annotation.index) line.block -= 1;
+      });
     }
     if (currentFocusAnnotation && currentFocusAnnotation.type === "sequence") {
       if (currentFocusAnnotation.index === annotation.index) {
@@ -4801,6 +5009,12 @@ function reorderSequenceRects(fromIndex, toIndex) {
   const next = [...sequenceRects];
   const [moved] = next.splice(fromIndex, 1);
   next.splice(toIndex, 0, moved);
+  // Lines keep pointing at the same block on the page.
+  const order = sequenceRects.map((_, index) => index);
+  order.splice(toIndex, 0, ...order.splice(fromIndex, 1));
+  reviewLines.forEach((line) => {
+    if (line.block !== null && line.block < order.length) line.block = order.indexOf(line.block);
+  });
   sequenceRects = next;
 
   if (selectedAnnotation && selectedAnnotation.type === "sequence") {
@@ -5235,9 +5449,9 @@ function renderAnnotations() {
 
     const label = document.createElement("div");
     label.className = "annotation-seq-label";
-    const blockLines = lineBlockRefs.reduce((acc, ref, lineIndex) => (ref === index ? acc.concat(lineIndex) : acc), []);
+    const blockLines = reviewLines.filter((line) => line.block === index);
     if (lineModeActive && blockLines.length) {
-      const approved = blockLines.filter((lineIndex) => lineStatus[lineIndex] === "ok").length;
+      const approved = blockLines.filter((line) => line.review.status === "ok").length;
       label.textContent = `${index + 1} · ${approved}/${blockLines.length}`;
       label.title = t("label.reviewProgress", { done: approved, total: blockLines.length });
     } else {
@@ -5369,7 +5583,7 @@ function resetImageTools() {
 }
 
 function hasTextForCurrentImage() {
-  return Boolean(transcriptArea.value.trim() || editedLines.length || pendingLineModeInit);
+  return Boolean(transcriptArea.value.trim() || reviewLines.length || pendingLineModeInit);
 }
 
 // Text, line positions, approvals and the text's source belong to one image.
@@ -5379,12 +5593,7 @@ function clearTextForNewImage() {
     closeLineMode();
   }
   transcriptArea.value = "";
-  sourceLines = [];
-  editedLines = [];
-  lineKinds = [];
-  lineBlockRefs = [];
-  lineStatus = [];
-  lineGeometry = [];
+  reviewLines = [];
   currentLineIndex = 0;
   pendingLineModeInit = null;
   textSource = null;
@@ -5783,10 +5992,6 @@ runOcrBtn.addEventListener("click", async () => {
       if (sequenceRects.length > 0) {
         const parts = [];
         const mappedLines = [];
-        const mappedEdited = [];
-        const mappedKinds = [];
-        const mappedBlockRefs = [];
-        const mappedGeometry = [];
         for (let i = 0; i < sequenceRects.length; i += 1) {
           setStatus(`OCR block ${i + 1}/${sequenceRects.length}...`);
           const resultPack = await recognizeWithFallback(localWorker, sequenceRects[i], Number(psmMode), lang);
@@ -5802,27 +6007,13 @@ runOcrBtn.addEventListener("click", async () => {
           });
           if (part) {
             parts.push(part);
-            const blockLines = splitLines(part);
-            mappedGeometry.push(...tesseractLineGeometry(blockLines, resultPack.best));
-            blockLines.forEach((line) => {
-              const parsed = parseLineKind(line);
-              mappedLines.push(line);
-              mappedEdited.push(parsed.text);
-              mappedKinds.push(parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind);
-              mappedBlockRefs.push(i);
-            });
+            mappedLines.push(...linesFromTesseract(splitLines(part), resultPack.best, i));
           }
           ocrProgress.value = (i + 1) / sequenceRects.length;
         }
         extractedText = parts.join("\n\n");
         if (mappedLines.length) {
-          localPending = {
-            lines: mappedLines,
-            edited: mappedEdited,
-            kinds: mappedKinds,
-            blockRefs: mappedBlockRefs,
-            geometry: mappedGeometry.some(Boolean) ? mappedGeometry : [],
-          };
+          localPending = mappedLines;
         }
       } else {
         const resultPack = await recognizeWithFallback(localWorker, null, Number(psmMode), lang);
@@ -5830,17 +6021,7 @@ runOcrBtn.addEventListener("click", async () => {
         extractedText = (result?.data?.text || "").trim();
         const pageLines = splitLines(extractedText);
         if (pageLines.length) {
-          const geometry = tesseractLineGeometry(pageLines, resultPack.best);
-          localPending = {
-            lines: pageLines,
-            edited: pageLines.map((line) => parseLineKind(line).text),
-            kinds: pageLines.map((line) => {
-              const parsed = parseLineKind(line);
-              return parsed.kind === "normal" ? classifyLineKindHeuristic(parsed.text) : parsed.kind;
-            }),
-            blockRefs: pageLines.map(() => null),
-            geometry: geometry.some(Boolean) ? geometry : [],
-          };
+          localPending = linesFromTesseract(pageLines, resultPack.best, null);
         }
         blockReports.push({
           index: 1,
@@ -6001,7 +6182,7 @@ runOcrBtn.addEventListener("click", async () => {
       setStatus("OCR complete. You can now edit manually.");
       enterLineMode();
       if (glmPlacement) {
-        setStatus(`GLM-OCR complete: ${sourceLines.length} lines, ${glmPlacement.placed} placed on the scan.`);
+        setStatus(`GLM-OCR complete: ${reviewLines.length} lines, ${glmPlacement.placed} placed on the scan.`);
       }
       setActiveStep(4);
       lineEditArea.focus();
@@ -6144,29 +6325,31 @@ if (deleteLineBtn) {
 }
 
 toggleHeadingBtn.addEventListener("click", () => {
-  if (!lineModeActive || !sourceLines.length) {
+  if (!lineModeActive || !reviewLines.length) {
     setStatus("Line mode must be active to mark heading.");
     return;
   }
   saveCurrentLineEdit();
-  lineKinds[currentLineIndex] = (lineKinds[currentLineIndex] || "normal") === "heading" ? "normal" : "heading";
+  const line = reviewLines[currentLineIndex];
+  line.type = line.type === "heading" ? "normal" : "heading";
   renderLineMode();
   buildTranscriptFromLines();
-  setStatus(lineKinds[currentLineIndex] === "heading" ? "Current line marked as heading." : "Current line marked as normal text.");
+  setStatus(line.type === "heading" ? "Current line marked as heading." : "Current line marked as normal text.");
 });
 
 if (toggleSubheadingBtn) {
   toggleSubheadingBtn.addEventListener("click", () => {
-    if (!lineModeActive || !sourceLines.length) {
+    if (!lineModeActive || !reviewLines.length) {
       setStatus("Line mode must be active to mark subheading.");
       return;
     }
     saveCurrentLineEdit();
-    lineKinds[currentLineIndex] = (lineKinds[currentLineIndex] || "normal") === "subheading" ? "normal" : "subheading";
+    const line = reviewLines[currentLineIndex];
+    line.type = line.type === "subheading" ? "normal" : "subheading";
     renderLineMode();
     buildTranscriptFromLines();
     setStatus(
-      lineKinds[currentLineIndex] === "subheading"
+      line.type === "subheading"
         ? "Current line marked as subheading."
         : "Current line marked as normal text."
     );
@@ -6176,8 +6359,8 @@ if (toggleSubheadingBtn) {
 lineEditArea.addEventListener("input", scheduleSave);
 lineEditArea.addEventListener("input", () => {
   // Editing an approved line takes the approval back.
-  if (lineModeActive && lineStatus[currentLineIndex] === "ok") {
-    lineStatus[currentLineIndex] = "todo";
+  if (lineModeActive && lineReviewStatus(currentLineIndex) === "ok") {
+    setReviewStatus(reviewLines[currentLineIndex], "todo");
     if (lineStatusIndicator) {
       lineStatusIndicator.textContent = t("status.todo");
       lineStatusIndicator.className = "line-status-indicator todo";
@@ -6191,7 +6374,7 @@ lineEditArea.addEventListener("input", () => {
     // Keep the line model and the transcript current, so autosave and export
     // always carry what is on screen.
     syncLineEdits();
-    followTypingFocus(currentLineIndex, sourceLines.length);
+    followTypingFocus(currentLineIndex, reviewLines.length);
   }
 });
 lineEditArea.addEventListener("keydown", (event) => {
@@ -6296,7 +6479,7 @@ autoFollowToggle.addEventListener("change", () => {
   scheduleSave();
   if (autoFollowToggle.checked) {
     if (lineModeActive) {
-      followTypingFocus(currentLineIndex, sourceLines.length);
+      followTypingFocus(currentLineIndex, reviewLines.length);
     } else {
       followTypingFocus(getCurrentCaretLineIndex(transcriptArea));
     }
@@ -6521,9 +6704,9 @@ function applyPageXmlImport(parsed, fileName) {
 
   const nextRects = [];
   const lines = [];
-  const kinds = [];
-  const blockRefs = [];
-  const geometry = [];
+  // The file's own line ids are kept (unique and XML-safe ones), so the lines
+  // can be matched to the PAGE file again.
+  const takenIds = new Set();
   parsed.regions.forEach((region) => {
     if (!region.lines.length) {
       return;
@@ -6535,28 +6718,31 @@ function applyPageXmlImport(parsed, fileName) {
       blockIndex = nextRects.length - 1;
     }
     region.lines.forEach((line) => {
-      // The text is used exactly as the PAGE file gives it: no trimming or normalising.
-      lines.push(line.text);
       const isHeading = region.type === "heading" || line.structureType === "heading";
-      kinds.push(isHeading ? "heading" : "normal");
-      blockRefs.push(blockIndex);
-      geometry.push({
-        id: line.id,
-        regionId: region.id,
-        coords: line.coords ? line.coords.raw : null,
-        baseline: line.baseline ? line.baseline.raw : null,
-        bbox: scaleBox(line.bbox, sx, sy),
-      });
+      // The text is used exactly as the PAGE file gives it: no trimming or normalising.
+      lines.push(
+        createRecognizedLine(
+          "page-xml",
+          { text: line.text, confidence: Number.isFinite(line.conf) ? line.conf : null },
+          {
+            id: claimLineId(line.id, takenIds),
+            type: isHeading ? "heading" : "normal",
+            block: blockIndex,
+            regionId: region.id,
+            geometry: {
+              bbox: scaleBox(line.bbox, sx, sy),
+              polygon: line.coords ? line.coords.raw : null,
+              baseline: line.baseline ? line.baseline.raw : null,
+              estimated: false,
+            },
+          }
+        )
+      );
     });
   });
 
   sequenceRects = nextRects;
-  sourceLines = lines;
-  editedLines = [...lines];
-  lineKinds = kinds;
-  lineBlockRefs = blockRefs;
-  lineStatus = lines.map(() => "todo");
-  lineGeometry = geometry;
+  reviewLines = lines;
   textSource = {
     kind: "page-xml",
     engine: parsed.engine.label || "",
@@ -6614,7 +6800,7 @@ async function importPageXmlFile(file) {
     setStatus(t("pagexml.noLines"));
     return;
   }
-  const hasWork = sourceLines.length > 0 || sequenceRects.length > 0;
+  const hasWork = reviewLines.length > 0 || sequenceRects.length > 0;
   if (hasWork && !window.confirm(t("confirm.importPageXml"))) {
     return;
   }
@@ -6645,12 +6831,8 @@ clearBtn.addEventListener("click", () => {
   }
   transcriptArea.value = "";
   ocrProgress.value = 0;
-  sourceLines = [];
-  editedLines = [];
-  lineKinds = [];
-  lineStatus = [];
-  lineBlockRefs = [];
-  lineGeometry = [];
+  reviewLines = [];
+  pendingLineModeInit = null;
   textSource = null;
   renderTextSourceNote();
   currentLineIndex = 0;

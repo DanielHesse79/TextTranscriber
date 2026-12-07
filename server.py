@@ -180,8 +180,9 @@ def parse_tsv(tsv: str, seconds: float) -> dict:
         bbox = {"x0": left, "y0": top, "x1": left + width, "y1": top + height}
         key = (int(row["block_num"]), int(row["par_num"]), int(row["line_num"]))
         words.append({"text": text, "confidence": conf, "bbox": bbox, "line": key})
-        line = lines.setdefault(key, {"words": [], "bbox": dict(bbox)})
+        line = lines.setdefault(key, {"words": [], "confs": [], "bbox": dict(bbox)})
         line["words"].append(text)
+        line["confs"].append(conf)
         line["bbox"] = {
             "x0": min(line["bbox"]["x0"], bbox["x0"]),
             "y0": min(line["bbox"]["y0"], bbox["y0"]),
@@ -189,7 +190,15 @@ def parse_tsv(tsv: str, seconds: float) -> dict:
             "y1": max(line["bbox"]["y1"], bbox["y1"]),
         }
     ordered = [lines[k] for k in sorted(lines)]
-    out_lines = [{"text": " ".join(line["words"]), "bbox": line["bbox"]} for line in ordered]
+    # Line confidence: the mean of its words, so a line's reading can be kept with it.
+    out_lines = [
+        {
+            "text": " ".join(line["words"]),
+            "bbox": line["bbox"],
+            "confidence": round(sum(line["confs"]) / len(line["confs"]), 2),
+        }
+        for line in ordered
+    ]
     for word in words:
         word.pop("line", None)
     confidence = sum(w["confidence"] for w in words) / len(words) if words else 0
