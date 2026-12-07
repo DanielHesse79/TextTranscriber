@@ -1796,3 +1796,24 @@ body:not(.is-simple) .guide {
   font-size: 0.875rem;
   max-width: 60ch;
 }
+
+/* Zoom for the scan, in the source panel's header in every step. */
+.zoom-group {
+  margin-left: auto;
+}
+
+#resetZoomBtn {
+  min-width: 4.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In review and export the reading-order list is not needed; the scan gets its width. */
+body[data-step="4"] .source-workspace,
+body[data-step="5"] .source-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-step="4"] .block-sidebar,
+body[data-step="5"] .block-sidebar {
+  display: none;
+}

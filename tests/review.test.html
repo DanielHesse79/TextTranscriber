@@ -378,6 +378,41 @@
       check("older project: OCR line is the reading", lines()[1].recognition.tesseract.text, "forsta raden");
 
       // ---------------------------------------------------------------
+      section = "GLM paragraphs are split into printed lines";
+      await setImage(await imageDataUrl("fixtures/synthetic-fraktur-page.png"));
+      app(`sequenceRects = []; ocrRegion = null; localEngines = { tesseract: { available: true, languages: ["swe"] }, glm: { available: true } };`);
+      // GLM-OCR reflows a typewritten answer into one paragraph; Tesseract reads the printed lines.
+      w.postJson = async (url) =>
+        url === "api/glm"
+          ? { text: "F: Kan du beskriva hur han var klädd?\nE: Han hade en mörk rock som gick ned till knäna och en keps, det är svårt att säga säkert.", seconds: 1 }
+          : {
+              confidence: 85,
+              lines: [
+                { text: "F: Kan du beskriva hur han var klädd?", confidence: 90, bbox: { x0: 100, y0: 100, x1: 1400, y1: 140 } },
+                { text: "E: Han hade en mork rock som gick ned", confidence: 88, bbox: { x0: 100, y0: 200, x1: 1400, y1: 240 } },
+                { text: "till knana och en keps, det ar svart", confidence: 86, bbox: { x0: 100, y0: 252, x1: 1400, y1: 292 } },
+                { text: "att saga sakert.", confidence: 91, bbox: { x0: 100, y0: 304, x1: 600, y1: 344 } },
+              ],
+            };
+      const split = await w.extractWithGlm("swe");
+      check("paragraph cut at Tesseract's printed lines, GLM's own words kept", split.localPending.map((line) => line.review.text), [
+        "F: Kan du beskriva hur han var klädd?",
+        "E: Han hade en mörk rock som gick ned",
+        "till knäna och en keps, det är svårt",
+        "att säga säkert.",
+      ]);
+      const ys = split.localPending.map((line) => (line.geometry ? line.geometry.bbox.y : null));
+      // (The crop is enlarged before OCR, so the boxes come back scaled; what matters is one box per printed line, in order.)
+      check("each printed line gets its own box, in order", ys.every((y, k) => y !== null && (k === 0 || y > ys[k - 1])), true);
+      check("split paragraphs are counted", split.paragraphsSplit, 1);
+      // Lines GLM already returns one by one are left as they are.
+      const unchanged = w.splitParagraphsByTesseract(
+        [{ kind: "normal", text: "Sedan wåra Skepp" }, { kind: "normal", text: "ifrån Öſterſjön" }],
+        [{ text: "Sedan wara Skepp" }, { text: "ifran Osterfjon" }]
+      );
+      check("lines that already match are not cut", [unchanged.lines.map((line) => line.text), unchanged.split], [["Sedan wåra Skepp", "ifrån Öſterſjön"], 0]);
+
+      // ---------------------------------------------------------------
       const failed = results.filter((r) => !r.ok);
       document.getElementById("out").innerHTML =
         results
