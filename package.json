@@ -1,7 +1,7 @@
 {
   "name": "textgranskning",
   "productName": "Textgranskning",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Review scanned print line by line and build OCR ground truth",
   "author": "Daniel Hesse",
   "license": "UNLICENSED",
