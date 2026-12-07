@@ -178,6 +178,8 @@ const textSourceNotes = document.getElementById("textSourceNotes");
 let currentImageUrl = "";
 let currentImageName = "";
 let zoomLevel = 1;
+// Once the user zooms, following a line only scrolls; it never zooms over their choice.
+let zoomChosenByUser = false;
 let saveTimer = null;
 let clipCount = 0;
 let dragState = null;
@@ -250,6 +252,8 @@ const translations = {
     "btn.setup": "Display and accessibility",
     "btn.settings": "AI and editing",
     "btn.loadTextImage": "Load image or PDF",
+    "btn.fitWidth": "Fit to page width",
+    "btn.zoomGroup": "Zoom",
     "btn.resetZoom": "100 %",
     "btn.zoomIn": "Zoom in",
     "btn.zoomOut": "Zoom out",
@@ -514,6 +518,8 @@ const translations = {
     "btn.setup": "Visning och tillgänglighet",
     "btn.settings": "AI och redigering",
     "btn.loadTextImage": "Ladda bild eller PDF",
+    "btn.fitWidth": "Anpassa till sidbredden",
+    "btn.zoomGroup": "Zoom",
     "btn.resetZoom": "100 %",
     "btn.zoomIn": "Zooma in",
     "btn.zoomOut": "Zooma ut",
@@ -851,6 +857,7 @@ const STATUS_SV_PATTERNS = [
   [/^GLM-OCR page\.\.\.$/, "GLM-OCR läser sidan …"],
   [/^Placing lines with Tesseract (\d+)\/(\d+)\.\.\.$/, "Tesseract placerar raderna $1/$2 …"],
   [/^GLM-OCR complete: (\d+) lines, (\d+) placed on the scan\.$/, "GLM-OCR klar: $1 rader, $2 placerade på skanningen."],
+  [/^GLM-OCR complete: (\d+) lines, (\d+) placed on the scan; (\d+) paragraphs split into printed lines\.$/, "GLM-OCR klar: $1 rader, $2 placerade på skanningen; $3 stycken delade i tryckta rader."],
   [/^Local engine failed: (.*)$/, "Den lokala motorn misslyckades: $1"],
   [/^Straightening page\.\.\.$/, "Rätar upp sidan …"],
   [/^Rotation reset\.$/, "Vridningen är återställd."],
@@ -973,7 +980,7 @@ function applyI18n() {
   if (importProjectBtn) importProjectBtn.textContent = t("btn.importProject");
   if (openSetupBtn) openSetupBtn.textContent = t("btn.setup");
   if (openEditorSettingsBtn) openEditorSettingsBtn.textContent = t("btn.settings");
-  if (resetZoomBtn) resetZoomBtn.textContent = t("btn.resetZoom");
+  if (resetZoomBtn) resetZoomBtn.textContent = `${Math.round(zoomLevel * 100)} %`;
   if (resetEnhanceBtn) resetEnhanceBtn.textContent = t("btn.resetImageTools");
   if (toggleExcludeBtn) toggleExcludeBtn.textContent = t("btn.ignoreArea");
   if (undoExcludeBtn) undoExcludeBtn.textContent = t("btn.undoIgnore");
@@ -1254,9 +1261,7 @@ function setOcrReport(report) {
   const typefaceText = formatTypefaceReport();
   const reportText = formatOcrReport(report);
   ocrInsightsText.textContent = typefaceText ? `${typefaceText}\n\n${reportText}` : reportText;
-  if (ocrInsights && report) {
-    ocrInsights.open = true;
-  }
+  // The analysis stays folded after a run: in review the lines need the room.
 }
 
 // ---------- Typeface detection (Fraktur / antiqua / mixed) ----------
@@ -1748,6 +1753,7 @@ let zoomSettleTimer = null;
 
 function applyZoom() {
   scanImage.style.transform = `scale(${zoomLevel})`;
+  if (resetZoomBtn) resetZoomBtn.textContent = `${Math.round(zoomLevel * 100)} %`;
   renderAnnotations();
   // The zoom is animated; boxes and the reading band are measured again once it has settled.
   clearTimeout(zoomSettleTimer);
@@ -4495,6 +4501,137 @@ function fillBoxGaps(boxes) {
   return out;
 }
 
+// GLM-OCR often returns a whole paragraph as one line (it reflows the text),
+// while review goes printed line by printed line. Tesseract knows where the
+// printed lines are, so GLM's words are matched to Tesseract's words in reading
+// order (edit-distance alignment on words): each GLM word takes the printed line
+// of the Tesseract word it matches, and a paragraph is cut where that line
+// changes. The text stays exactly GLM's; only the line breaks come from Tesseract.
+// Returns { lines: [{ kind, text }], split } with split = paragraphs that were cut.
+function normalizeToken(token) {
+  return String(token || "")
+    .toLowerCase()
+    .replace(/ſ/g, "s")
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
+function splitParagraphsByTesseract(parsedLines, tessLines) {
+  const glmTokens = [];
+  parsedLines.forEach((parsed, lineIndex) => {
+    const re = /\S+/g;
+    let m;
+    while ((m = re.exec(parsed.text))) {
+      glmTokens.push({ lineIndex, start: m.index, end: m.index + m[0].length, norm: normalizeToken(m[0]) });
+    }
+  });
+  const tessTokens = [];
+  (tessLines || []).forEach((line, printedLine) => {
+    String(line.text || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((word) => tessTokens.push({ printedLine, norm: normalizeToken(word) }));
+  });
+  const n = glmTokens.length;
+  const m = tessTokens.length;
+  if (!n || !m || n * m > 6000000) {
+    return { lines: parsedLines, split: 0 };
+  }
+
+  const gramCache = new Map();
+  const grams = (token) => {
+    if (!gramCache.has(token)) gramCache.set(token, bigramSet(token));
+    return gramCache.get(token);
+  };
+  const subCost = (a, b) => {
+    if (a.norm === b.norm) return 0;
+    if (!a.norm || !b.norm) return 0.8;
+    return 1 - lineSimilarity(grams(a.norm), grams(b.norm));
+  };
+  const GAP = 0.7;
+  const width = m + 1;
+  const cost = new Float32Array((n + 1) * width);
+  const move = new Uint8Array((n + 1) * width); // 0 diagonal, 1 skip GLM word, 2 skip Tesseract word
+  for (let i = 1; i <= n; i += 1) {
+    cost[i * width] = i * GAP;
+    move[i * width] = 1;
+  }
+  for (let j = 1; j <= m; j += 1) {
+    cost[j] = j * GAP;
+    move[j] = 2;
+  }
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const diag = cost[(i - 1) * width + j - 1] + subCost(glmTokens[i - 1], tessTokens[j - 1]);
+      const up = cost[(i - 1) * width + j] + GAP;
+      const left = cost[i * width + j - 1] + GAP;
+      const k = i * width + j;
+      if (diag <= up && diag <= left) {
+        cost[k] = diag;
+        move[k] = 0;
+      } else if (up <= left) {
+        cost[k] = up;
+        move[k] = 1;
+      } else {
+        cost[k] = left;
+        move[k] = 2;
+      }
+    }
+  }
+  const printedLineOf = new Array(n).fill(-1);
+  let i = n;
+  let j = m;
+  while (i > 0 && j > 0) {
+    const step = move[i * width + j];
+    if (step === 0) {
+      printedLineOf[i - 1] = tessTokens[j - 1].printedLine;
+      i -= 1;
+      j -= 1;
+    } else if (step === 1) {
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  // A GLM word Tesseract did not read stays on the line of its neighbour in the same paragraph.
+  for (let k = 0; k < n; k += 1) {
+    if (printedLineOf[k] < 0 && k > 0 && glmTokens[k - 1].lineIndex === glmTokens[k].lineIndex) {
+      printedLineOf[k] = printedLineOf[k - 1];
+    }
+  }
+  for (let k = n - 1; k >= 0; k -= 1) {
+    if (printedLineOf[k] < 0 && k + 1 < n && glmTokens[k + 1].lineIndex === glmTokens[k].lineIndex) {
+      printedLineOf[k] = printedLineOf[k + 1];
+    }
+  }
+
+  const out = [];
+  let split = 0;
+  parsedLines.forEach((parsed, lineIndex) => {
+    const tokens = [];
+    glmTokens.forEach((token, k) => {
+      if (token.lineIndex === lineIndex) tokens.push({ ...token, printedLine: printedLineOf[k] });
+    });
+    if (!tokens.length) {
+      out.push(parsed);
+      return;
+    }
+    let segmentStart = tokens[0];
+    let pieces = 0;
+    for (let k = 1; k <= tokens.length; k += 1) {
+      const last = tokens[k - 1];
+      const next = tokens[k];
+      // Cut only forward to a later printed line, so a stray match cannot send text back up.
+      if (!next || (last.printedLine >= 0 && next.printedLine > last.printedLine)) {
+        out.push({ kind: pieces === 0 ? parsed.kind : "normal", text: parsed.text.slice(segmentStart.start, last.end) });
+        pieces += 1;
+        segmentStart = next;
+      }
+    }
+    if (pieces > 1) split += 1;
+  });
+  return { lines: out, split };
+}
+
 async function extractWithGlm(lang) {
   const regions = sequenceRects.length
     ? sequenceRects.map((rect, index) => ({ rect, block: index }))
@@ -4506,21 +4643,24 @@ async function extractWithGlm(lang) {
   const parts = [];
   const blockReports = [];
   let placed = 0;
+  let paragraphsSplit = 0;
   for (let r = 0; r < regions.length; r += 1) {
     const { rect, block } = regions[r];
     setStatus(regions.length > 1 ? `GLM-OCR block ${r + 1}/${regions.length}...` : "GLM-OCR page...");
     const { canvas, scale } = buildEngineCrop(rect);
     const image = canvas.toDataURL("image/png");
     const glm = await postJson("api/glm", { image });
-    const lines = cleanGlmLines(glm.text);
-    const parsedLines = lines.map((line) => parseLineKind(line));
+    let parsedLines = cleanGlmLines(glm.text).map((line) => parseLineKind(line));
     let matches = [];
     let boxes = [];
     let tessConfidence = 0;
-    if (positionLang && lines.length) {
+    if (positionLang && parsedLines.length) {
       setStatus(`Placing lines with Tesseract ${r + 1}/${regions.length}...`);
       const tess = await postJson("api/tesseract", { image, lang: positionLang, psm });
       tessConfidence = tess.confidence || 0;
+      const printed = splitParagraphsByTesseract(parsedLines, tess.lines || []);
+      parsedLines = printed.lines;
+      paragraphsSplit += printed.split;
       matches = alignLinesToBoxes(
         parsedLines.map((parsed) => parsed.text),
         tess.lines || []
@@ -4567,7 +4707,7 @@ async function extractWithGlm(lang) {
         )
       );
     });
-    const blockText = lines.map((line) => parseLineKind(line).text).join("\n");
+    const blockText = parsedLines.map((parsed) => parsed.text).join("\n");
     parts.push(blockText);
     blockReports.push({
       index: r + 1,
@@ -4584,6 +4724,7 @@ async function extractWithGlm(lang) {
     localPending: pending.length ? pending : null,
     blockReports,
     placed,
+    paragraphsSplit,
     positioned: Boolean(positionLang),
   };
 }
@@ -4679,8 +4820,12 @@ function clearDragRect() {
 function naturalToOverlayRect(rect) {
   const imgRect = scanImage.getBoundingClientRect();
   const frameRect = imageFrame.getBoundingClientRect();
-  const scaleX = imgRect.width / scanImage.naturalWidth;
-  const scaleY = imgRect.height / scanImage.naturalHeight;
+  // The zoom is animated with transform-origin top left, so the image's corner is
+  // always where it ends up, but its measured size may still be mid-animation.
+  // Take the scale from the target zoom instead, so boxes and the reading band
+  // land on the right line at once.
+  const scaleX = (zoomLevel * (scanImage.offsetWidth || scanImage.naturalWidth)) / scanImage.naturalWidth;
+  const scaleY = (zoomLevel * (scanImage.offsetHeight || scanImage.naturalHeight)) / scanImage.naturalHeight;
 
   return {
     left: imgRect.left - frameRect.left + imageFrame.scrollLeft + rect.x * scaleX,
@@ -5033,8 +5178,27 @@ function focusRectInSource(rect, options = {}) {
     return;
   }
 
-  if (zoomLevel < 2) {
-    zoomLevel = 2;
+  // Zoom only as far as the whole line (or block) still fits beside the line
+  // tag, so the printed line can be read end to end. Enlarge small print up to
+  // a readable height, but never past that fit; otherwise keep the user's zoom.
+  // For lines the zoom fits the widest line on the page, so it stays the same
+  // from line to line instead of jumping with each line's length.
+  const widest = options.lineRect
+    ? Math.max(rect.w, ...reviewLines.map((line) => line?.geometry?.bbox?.w || 0))
+    : rect.w;
+  const fitZoom = Math.max(0.1, (imageFrame.clientWidth - 96) / Math.max(1, widest));
+  const lineHeight = options.lineRect ? options.lineRect.h : 0;
+  let nextZoom = zoomLevel;
+  if (zoomChosenByUser) {
+    // keep the user's zoom
+  } else if (rect.w * nextZoom > imageFrame.clientWidth - 96) {
+    nextZoom = fitZoom;
+  } else if (lineHeight && lineHeight * nextZoom < 18) {
+    nextZoom = Math.min(fitZoom, 18 / lineHeight, 4);
+  }
+  nextZoom = clamp(Math.round(nextZoom * 100) / 100, 0.1, 4);
+  if (Math.abs(nextZoom - zoomLevel) > 0.01) {
+    zoomLevel = nextZoom;
     applyZoom();
   }
 
@@ -5646,6 +5810,7 @@ imageInput.addEventListener("change", async () => {
     typefaceState = null;
     updateTypefaceUI();
     clearTextForNewImage();
+    zoomChosenByUser = false;
 
     excludeRects = [];
     ocrRegion = null;
@@ -5925,23 +6090,33 @@ autoStraightenBtn.addEventListener("click", async () => {
 
 resetEnhanceBtn.addEventListener("click", resetImageTools);
 
-zoomInBtn.addEventListener("click", () => {
-  zoomLevel = Math.min(zoomLevel + 0.1, 4);
+// Zoom in steps of a quarter, so it moves as fast from 20 % as from 200 %.
+function setZoom(next) {
+  zoomChosenByUser = true;
+  zoomLevel = clamp(Math.round(next * 100) / 100, 0.1, 4);
   applyZoom();
   scheduleSave();
-});
+}
 
-zoomOutBtn.addEventListener("click", () => {
-  zoomLevel = Math.max(zoomLevel - 0.1, 0.3);
-  applyZoom();
-  scheduleSave();
-});
+function fitZoomToWidth() {
+  if (!scanImage.naturalWidth) return;
+  setZoom((imageFrame.clientWidth - 24) / scanImage.naturalWidth);
+}
 
-resetZoomBtn.addEventListener("click", () => {
-  zoomLevel = 1;
-  applyZoom();
-  scheduleSave();
-});
+zoomInBtn.addEventListener("click", () => setZoom(zoomLevel * 1.25));
+zoomOutBtn.addEventListener("click", () => setZoom(zoomLevel / 1.25));
+// The middle button shows the zoom and fits the whole page width.
+resetZoomBtn.addEventListener("click", fitZoomToWidth);
+// Ctrl + mouse wheel zooms the scan, as in most image viewers.
+imageFrame.addEventListener(
+  "wheel",
+  (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setZoom(zoomLevel * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
+  },
+  { passive: false }
+);
 
 runOcrBtn.addEventListener("click", async () => {
   if (!scanImage.src) {
@@ -6182,7 +6357,11 @@ runOcrBtn.addEventListener("click", async () => {
       setStatus("OCR complete. You can now edit manually.");
       enterLineMode();
       if (glmPlacement) {
-        setStatus(`GLM-OCR complete: ${reviewLines.length} lines, ${glmPlacement.placed} placed on the scan.`);
+        setStatus(
+          glmPlacement.paragraphsSplit
+            ? `GLM-OCR complete: ${reviewLines.length} lines, ${glmPlacement.placed} placed on the scan; ${glmPlacement.paragraphsSplit} paragraphs split into printed lines.`
+            : `GLM-OCR complete: ${reviewLines.length} lines, ${glmPlacement.placed} placed on the scan.`
+        );
       }
       setActiveStep(4);
       lineEditArea.focus();
